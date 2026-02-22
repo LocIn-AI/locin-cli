@@ -1,0 +1,146 @@
+import type { AxiosInstance } from 'axios';
+import { createApiClient, DEFAULT_API_BASE_URL } from './client';
+import {
+  DeviceAuthorizationError,
+  clearCliAuthSession,
+  readCliAuthSession,
+  refreshCliToken,
+  runDeviceAuthorizationFlow,
+  type CliAuthSession,
+} from './auth';
+
+export type ApiAuthOptions = {
+  baseUrl?: string;
+  token?: string;
+  interactive?: boolean;
+  cachePath?: string;
+  onInfo?: (message: string) => void;
+};
+
+function getHttpStatus(error: unknown): number | undefined {
+  const candidate = error as { response?: { status?: number } };
+  return candidate?.response?.status;
+}
+
+function isUnauthorizedError(error: unknown) {
+  const status = getHttpStatus(error);
+  return status === 401 || status === 403;
+}
+
+function isSessionExpired(session: CliAuthSession) {
+  if (!session.expiresAt) return false;
+  const expiresAtMs = new Date(session.expiresAt).getTime();
+  if (!Number.isFinite(expiresAtMs)) return false;
+  return Date.now() >= expiresAtMs - 30_000;
+}
+
+async function refreshIfPossible(
+  anonymousClient: AxiosInstance,
+  session: CliAuthSession | null,
+  options: ApiAuthOptions,
+): Promise<CliAuthSession | null> {
+  if (!session?.refreshToken) return null;
+  try {
+    const refreshed = await refreshCliToken(anonymousClient, session.refreshToken);
+    await runWriteSession(refreshed, options.cachePath);
+    return refreshed;
+  } catch {
+    return null;
+  }
+}
+
+async function runWriteSession(session: CliAuthSession, cachePath?: string) {
+  const { writeCliAuthSession } = await import('./auth.js');
+  await writeCliAuthSession(session, cachePath);
+}
+
+export async function authenticateCli(
+  options: ApiAuthOptions = {},
+): Promise<{ client: AxiosInstance; session: CliAuthSession; baseUrl: string }> {
+  const baseUrl = String(options.baseUrl ?? DEFAULT_API_BASE_URL).trim() || DEFAULT_API_BASE_URL;
+  const anonymousClient = createApiClient(baseUrl);
+
+  const session = await runDeviceAuthorizationFlow(anonymousClient, {
+    openBrowser: options.interactive !== false,
+    cachePath: options.cachePath,
+  });
+
+  options.onInfo?.('Authentication completed.');
+
+  return {
+    client: createApiClient(baseUrl, session.accessToken),
+    session,
+    baseUrl,
+  };
+}
+
+export async function ensureAuthenticatedApiClient(
+  options: ApiAuthOptions = {},
+): Promise<{ client: AxiosInstance; session: CliAuthSession | null; baseUrl: string }> {
+  const baseUrl = String(options.baseUrl ?? DEFAULT_API_BASE_URL).trim() || DEFAULT_API_BASE_URL;
+
+  if (typeof options.token === 'string' && options.token.trim().length > 0) {
+    return {
+      client: createApiClient(baseUrl, options.token.trim()),
+      session: null,
+      baseUrl,
+    };
+  }
+
+  const anonymousClient = createApiClient(baseUrl);
+  const cachedSession = await readCliAuthSession(options.cachePath);
+
+  if (cachedSession && !isSessionExpired(cachedSession)) {
+    return {
+      client: createApiClient(baseUrl, cachedSession.accessToken),
+      session: cachedSession,
+      baseUrl,
+    };
+  }
+
+  const refreshed = await refreshIfPossible(anonymousClient, cachedSession, options);
+  if (refreshed) {
+    options.onInfo?.('Session refreshed.');
+    return {
+      client: createApiClient(baseUrl, refreshed.accessToken),
+      session: refreshed,
+      baseUrl,
+    };
+  }
+
+  if (cachedSession) {
+    await clearCliAuthSession(options.cachePath);
+  }
+
+  if (options.interactive === false) {
+    throw new DeviceAuthorizationError('auth_required', 'Authentication is required. Please run the auth flow again.');
+  }
+
+  options.onInfo?.('Authentication required. Opening browser...');
+  return authenticateCli(options);
+}
+
+export async function withAuthenticatedApiClient<T>(
+  options: ApiAuthOptions,
+  task: (client: AxiosInstance) => Promise<T>,
+): Promise<T> {
+  const first = await ensureAuthenticatedApiClient(options);
+
+  try {
+    return await task(first.client);
+  } catch (error) {
+    if (!isUnauthorizedError(error)) {
+      throw error;
+    }
+
+    try {
+      const retried = await authenticateCli(options);
+      return await task(retried.client);
+    } catch {
+      throw new DeviceAuthorizationError(
+        'auth_failed',
+        'Authentication failed. Please start authentication again and retry.',
+      );
+    }
+  }
+}

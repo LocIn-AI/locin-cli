@@ -1,0 +1,274 @@
+import type { AxiosInstance } from 'axios';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import * as fs from 'node:fs/promises';
+import { spawn } from 'node:child_process';
+
+const DEVICE_START_ENDPOINT = 'api/v1/auth/cli/device/start';
+const DEVICE_AUTHORIZE_ENDPOINT = 'api/v1/auth/cli/device/authorize';
+const DEVICE_TOKEN_ENDPOINT = 'api/v1/auth/cli/device/token';
+const REFRESH_ENDPOINT = 'api/v1/auth/refresh/cli';
+
+const DEFAULT_POLL_INTERVAL_MS = 5000;
+const DEFAULT_POLL_TIMEOUT_MS = 5 * 60 * 1000;
+
+export type DeviceStartResponse = {
+  device_code: string;
+  user_code: string;
+  verification_uri: string;
+  verification_uri_complete: string;
+  expires_in: number;
+  interval: number;
+  [key: string]: unknown;
+};
+
+export type DeviceTokenPendingResponse = {
+  error: 'authorization_pending' | 'slow_down';
+  error_description?: string;
+  [key: string]: unknown;
+};
+
+export type DeviceTokenApprovedResponse = {
+  access_token: string;
+  refresh_token: string;
+  expires_in: number;
+  [key: string]: unknown;
+};
+
+export type DeviceTokenDeniedResponse = {
+  error: 'invalid_grant' | 'access_denied' | 'expired_token';
+  error_description?: string;
+  [key: string]: unknown;
+};
+
+export type DeviceTokenResponse =
+  | DeviceTokenPendingResponse
+  | DeviceTokenApprovedResponse
+  | DeviceTokenDeniedResponse;
+
+export type CliAuthSession = {
+  accessToken: string;
+  refreshToken: string;
+  tokenType: string;
+  expiresAt?: string;
+  obtainedAt: string;
+};
+
+export type RunDeviceFlowOptions = {
+  pollIntervalMs?: number;
+  timeoutMs?: number;
+  openBrowser?: boolean;
+  cachePath?: string;
+};
+
+export class DeviceAuthorizationError extends Error {
+  code: string;
+
+  constructor(code: string, message: string) {
+    super(message);
+    this.code = code;
+  }
+}
+
+function resolveBrowserCommand() {
+  if (process.env.BROWSER && process.env.BROWSER.trim()) {
+    return process.env.BROWSER.trim();
+  }
+
+  if (process.platform === 'darwin') return 'open';
+  if (process.platform === 'win32') return 'cmd';
+  return 'xdg-open';
+}
+
+function wait(ms: number) {
+  return new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
+}
+
+function toAuthSession(response: DeviceTokenApprovedResponse): CliAuthSession {
+  const now = new Date();
+  const expiresAt =
+    typeof response.expires_in === 'number' && Number.isFinite(response.expires_in)
+      ? new Date(now.getTime() + response.expires_in * 1000).toISOString()
+      : undefined;
+
+  return {
+    accessToken: String(response.access_token),
+    refreshToken: String(response.refresh_token),
+    tokenType: 'Bearer',
+    expiresAt,
+    obtainedAt: now.toISOString(),
+  };
+}
+
+export function getDefaultCliAuthCachePath() {
+  return path.resolve(os.homedir(), '.locin', 'auth.json');
+}
+
+export async function readCliAuthSession(cachePath = getDefaultCliAuthCachePath()): Promise<CliAuthSession | null> {
+  try {
+    const raw = await fs.readFile(cachePath, 'utf8');
+    const parsed = JSON.parse(raw) as Partial<CliAuthSession>;
+    if (!parsed || typeof parsed !== 'object') return null;
+    if (!parsed.accessToken || !parsed.obtainedAt) return null;
+
+    return {
+      accessToken: String(parsed.accessToken),
+      refreshToken: String(parsed.refreshToken),
+      tokenType: 'Bearer',
+      expiresAt: parsed.expiresAt ? String(parsed.expiresAt) : undefined,
+      obtainedAt: String(parsed.obtainedAt),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function writeCliAuthSession(
+  session: CliAuthSession,
+  cachePath = getDefaultCliAuthCachePath(),
+): Promise<string> {
+  await fs.mkdir(path.dirname(cachePath), { recursive: true });
+  await fs.writeFile(cachePath, `${JSON.stringify(session, null, 2)}\n`, 'utf8');
+  return cachePath;
+}
+
+export async function clearCliAuthSession(cachePath = getDefaultCliAuthCachePath()) {
+  try {
+    await fs.unlink(cachePath);
+  } catch {
+    return;
+  }
+}
+
+export async function startDeviceAuthorization(client: AxiosInstance): Promise<DeviceStartResponse> {
+  const response = await client.post<DeviceStartResponse>(DEVICE_START_ENDPOINT, {});
+  return response.data;
+}
+
+export async function authorizeDeviceCode(
+  client: AxiosInstance,
+  payload: { device_code?: string; user_code?: string } = {},
+): Promise<Record<string, unknown>> {
+  const response = await client.post<Record<string, unknown>>(DEVICE_AUTHORIZE_ENDPOINT, payload);
+  return response.data;
+}
+
+export async function requestDeviceToken(
+  client: AxiosInstance,
+  payload: { device_code: string },
+): Promise<DeviceTokenResponse> {
+  try {
+    const response = await client.post<DeviceTokenResponse>(DEVICE_TOKEN_ENDPOINT, payload);
+    return response.data;
+  } catch (err) {
+    const e = err as { response?: { data?: unknown } };
+    if (e?.response && e.response.data && typeof e.response.data === 'object') {
+      return e.response.data as DeviceTokenResponse;
+    }
+    throw err;
+  }
+}
+
+export async function refreshCliToken(
+  client: AxiosInstance,
+  refreshToken: string,
+): Promise<CliAuthSession> {
+  const response = await client.post<DeviceTokenApprovedResponse>(REFRESH_ENDPOINT, {
+    refresh_token: refreshToken,
+  });
+
+  return toAuthSession({
+    ...response.data,
+    status: 'approved',
+  });
+}
+
+export async function openVerificationUrl(url: string): Promise<void> {
+  const trimmedUrl = String(url ?? '').trim();
+  if (!trimmedUrl) {
+    throw new DeviceAuthorizationError('missing_verification_url', 'verification url is required');
+  }
+
+  const browserCommand = resolveBrowserCommand();
+
+  await new Promise<void>((resolve, reject) => {
+    if (process.platform === 'win32' && browserCommand === 'cmd') {
+      const child = spawn('cmd', ['/c', 'start', '', trimmedUrl], { detached: true, stdio: 'ignore' });
+      child.on('error', reject);
+      child.unref();
+      resolve();
+      return;
+    }
+
+    const child = spawn(browserCommand, [trimmedUrl], {
+      detached: true,
+      stdio: 'ignore',
+      shell: browserCommand.includes(' '),
+    });
+    child.on('error', reject);
+    child.unref();
+    resolve();
+  });
+}
+
+export async function pollForDeviceToken(
+  client: AxiosInstance,
+  deviceCode: string,
+  options: { intervalMs?: number; timeoutMs?: number } = {},
+): Promise<DeviceTokenApprovedResponse> {
+  const timeoutMs = options.timeoutMs ?? DEFAULT_POLL_TIMEOUT_MS;
+  let intervalMs = options.intervalMs ?? DEFAULT_POLL_INTERVAL_MS;
+  const startedAt = Date.now();
+
+  while (Date.now() - startedAt <= timeoutMs) {
+    const tokenResponse = await requestDeviceToken(client, { device_code: deviceCode });
+
+    if (tokenResponse.error === undefined && 'access_token' in tokenResponse && 'refresh_token' in tokenResponse) {
+      return tokenResponse as DeviceTokenApprovedResponse;
+    }
+
+    if (tokenResponse.error === 'invalid_grant' || tokenResponse.error === 'access_denied' || tokenResponse.error === 'expired_token') {
+      throw new DeviceAuthorizationError('access_denied', 'device authorization denied');
+    }
+
+    if (tokenResponse.error === 'slow_down') {
+      intervalMs += 2000;
+    }
+
+    await wait(intervalMs);
+  }
+
+  throw new DeviceAuthorizationError('timeout', 'device authorization timed out');
+}
+
+export async function runDeviceAuthorizationFlow(
+  client: AxiosInstance,
+  options: RunDeviceFlowOptions = {},
+): Promise<CliAuthSession> {
+  const started = await startDeviceAuthorization(client);
+  if (!started.device_code) {
+    throw new DeviceAuthorizationError('missing_device_code', 'start endpoint returned no device_code');
+  }
+
+  const verificationUrl =
+    typeof started.verification_uri_complete === 'string' && started.verification_uri_complete
+      ? started.verification_uri_complete
+      : typeof started.verification_uri === 'string'
+        ? started.verification_uri
+        : '';
+
+  if (options.openBrowser !== false && verificationUrl) {
+    await openVerificationUrl(verificationUrl);
+  }
+
+  const approved = await pollForDeviceToken(client, String(started.device_code), {
+    intervalMs: options.pollIntervalMs ?? (typeof started.interval === 'number' ? started.interval * 1000 : undefined),
+    timeoutMs: options.timeoutMs,
+  });
+
+  const session = toAuthSession(approved);
+  await writeCliAuthSession(session, options.cachePath);
+  return session;
+}

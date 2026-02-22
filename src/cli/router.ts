@@ -1,0 +1,54 @@
+import type { ParsedArgs } from './types';
+import { helpCommand } from '../commands/help';
+import { scanCommand } from '../commands/scan';
+import { analyzeCommand } from '../commands/analyze';
+import { extractCommand } from '../commands/extract';
+import { initCommand } from '../commands/init';
+import { uploadCommand } from '../commands/upload';
+import { exportCommand } from '../commands/export';
+import { translateCommand } from '../commands/translate';
+import { flowCommand } from '../commands/flow';
+import { authCommand } from '../commands/auth';
+
+export async function routeCommand(
+  command: string,
+  args: ParsedArgs,
+  repoRoot = process.cwd(),
+  workspaceRoot = repoRoot,
+) {
+  switch (command) {
+    case 'help':
+    case '--help':
+    case '-h':
+      return helpCommand();
+
+    case 'scan':
+      return scanCommand(workspaceRoot);
+
+    case 'analyze':
+      return analyzeCommand(args, workspaceRoot);
+
+    case 'extract':
+      return extractCommand(args, repoRoot);
+
+    case 'init':
+      return initCommand(repoRoot);
+
+    case 'upload':
+      return uploadCommand(args, repoRoot);
+
+    case 'translate':
+      return translateCommand(args, repoRoot);
+
+    case 'export':
+      return exportCommand(args, repoRoot);
+
+    case 'auth':
+      return authCommand(args);
+
+    case 'flow':
+      return flowCommand(args, repoRoot);
+    default:
+      return helpCommand(`Unknown command: ${command}`);
+  }
+}

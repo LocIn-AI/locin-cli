@@ -63,6 +63,10 @@ export async function authenticateCli(
   const session = await runDeviceAuthorizationFlow(anonymousClient, {
     openBrowser: options.interactive !== false,
     cachePath: options.cachePath,
+    onVerificationUrl: (url) => {
+      options.onInfo?.('Open this URL in your browser (or copy if it did not open):');
+      options.onInfo?.(url);
+    },
   });
 
   options.onInfo?.('Authentication completed.');

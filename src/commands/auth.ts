@@ -48,7 +48,9 @@ export async function authCommand(args: ParsedArgs = {}) {
       interactive: process.stdin.isTTY,
       onInfo: (message) => {
         // eslint-disable-next-line no-console
-        console.log(pc.dim(message));
+        const isUrl = typeof message === 'string' && /^https?:\/\//.test(message);
+        // eslint-disable-next-line no-console
+        console.log(isUrl ? pc.cyan(message) : pc.dim(message));
       },
     });
 

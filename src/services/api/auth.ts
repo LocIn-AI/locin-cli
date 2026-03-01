@@ -59,6 +59,7 @@ export type RunDeviceFlowOptions = {
   timeoutMs?: number;
   openBrowser?: boolean;
   cachePath?: string;
+  onVerificationUrl?: (url: string) => void;
 };
 
 export class DeviceAuthorizationError extends Error {
@@ -68,16 +69,6 @@ export class DeviceAuthorizationError extends Error {
     super(message);
     this.code = code;
   }
-}
-
-function resolveBrowserCommand() {
-  if (process.env.BROWSER && process.env.BROWSER.trim()) {
-    return process.env.BROWSER.trim();
-  }
-
-  if (process.platform === 'darwin') return 'open';
-  if (process.platform === 'win32') return 'cmd';
-  return 'xdg-open';
 }
 
 function wait(ms: number) {
@@ -191,25 +182,36 @@ export async function openVerificationUrl(url: string): Promise<void> {
     throw new DeviceAuthorizationError('missing_verification_url', 'verification url is required');
   }
 
-  const browserCommand = resolveBrowserCommand();
-
   await new Promise<void>((resolve, reject) => {
-    if (process.platform === 'win32' && browserCommand === 'cmd') {
-      const child = spawn('cmd', ['/c', 'start', '', trimmedUrl], { detached: true, stdio: 'ignore' });
-      child.on('error', reject);
-      child.unref();
-      resolve();
-      return;
+    let command: string;
+    let args: string[];
+
+    
+    if (process.platform === 'win32') {
+      command = 'cmd';
+      args = ['/c', 'start', '', trimmedUrl];
+    } else if (process.platform === 'darwin') {
+      // macOS: use explicit path to avoid PATH issues in IDE/terminal
+      command = '/usr/bin/open';
+      args = [trimmedUrl];
+    } else {
+      command = 'xdg-open';
+      args = [trimmedUrl];
     }
 
-    const child = spawn(browserCommand, [trimmedUrl], {
+    const child = spawn(command, args, {
       detached: true,
       stdio: 'ignore',
-      shell: browserCommand.includes(' '),
+      shell: false,
+      // Preserve full env on macOS for Launch Services
+      env: process.env,
     });
-    child.on('error', reject);
-    child.unref();
-    resolve();
+
+    child.on('error', (err) => reject(new DeviceAuthorizationError('open_failed', err.message)));
+    child.once('spawn', () => {
+      child.unref();
+      resolve();
+    });
   });
 }
 
@@ -259,8 +261,11 @@ export async function runDeviceAuthorizationFlow(
         ? started.verification_uri
         : '';
 
-  if (options.openBrowser !== false && verificationUrl) {
-    await openVerificationUrl(verificationUrl);
+  if (verificationUrl) {
+    options.onVerificationUrl?.(verificationUrl);
+    if (options.openBrowser !== false) {
+      await openVerificationUrl(verificationUrl);
+    }
   }
 
   const approved = await pollForDeviceToken(client, String(started.device_code), {

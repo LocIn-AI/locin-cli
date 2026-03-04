@@ -2,6 +2,7 @@ import type { AxiosInstance } from 'axios';
 import * as path from 'node:path';
 import pc from 'picocolors';
 import AdmZip from 'adm-zip';
+import { DEFAULT_LOCALE_OUTPUT } from '../../config/paths';
 import { readCliConfig } from '../fs/config';
 import { writeTextFile, fileExists } from '../fs/workspace';
 
@@ -108,7 +109,7 @@ export async function exportProjectAndSync(
 
   const written: string[] = [];
   const config = await readCliConfig(repoRoot);
-  const defaultOut = config.localeOutputPath ?? 'locales/en/translation.json';
+  const defaultOut = config.localeOutputPath ?? DEFAULT_LOCALE_OUTPUT;
   let zip: AdmZip;
   try {
     zip = new AdmZip(Buffer.from(res.data));

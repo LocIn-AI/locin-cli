@@ -1,7 +1,9 @@
 import * as path from 'node:path';
 import pc from 'picocolors';
 import type { ParsedArgs } from '../cli/types';
+import { DEFAULT_SOURCE_LANGUAGE } from '../config/paths';
 import { detectI18next } from '../services/detect/i18next';
+import { readCliConfig, writeCliConfig } from '../services/fs/config';
 import { extractI18nextResources } from '../services/i18next/parser';
 import { fileExists } from '../services/fs/workspace';
 import { toErrorMessage } from '../utils/errors';
@@ -25,6 +27,7 @@ export async function extractCommand(args: ParsedArgs = {}, repoRoot = process.c
   }
 
   try {
+    const cliConfig = await readCliConfig(root);
     const outputPath = typeof args.out === 'string' ? String(args.out) : undefined;
     const keyMapPath = path.resolve(root, '.locin', 'key-map.json');
     const hasKeyMap = await fileExists(keyMapPath);
@@ -43,22 +46,35 @@ export async function extractCommand(args: ParsedArgs = {}, repoRoot = process.c
       }
     }
 
-    let sourceLang = typeof args.source === 'string' ? String(args.source) : undefined;
+    let sourceLang =
+      typeof args.source === 'string' && String(args.source).trim().length > 0
+        ? String(args.source).trim()
+        : String(cliConfig.sourceLanguage || '').trim() || undefined;
     if (!sourceLang) {
       if (!process.stdin.isTTY) {
-        sourceLang = 'en';
+        sourceLang = DEFAULT_SOURCE_LANGUAGE;
       } else {
         try {
-          const answer = await text({ message: 'Source language (e.g. en):', initialValue: 'en' });
+          const answer = await text({
+            message: 'Source language (e.g. en):',
+            initialValue: String(cliConfig.sourceLanguage || DEFAULT_SOURCE_LANGUAGE),
+          });
           if (!isCancel(answer)) {
-            sourceLang = String(answer ?? 'en').trim() || 'en';
+            sourceLang = String(answer ?? DEFAULT_SOURCE_LANGUAGE).trim() || DEFAULT_SOURCE_LANGUAGE;
           } else {
-            sourceLang = 'en';
+            sourceLang = String(cliConfig.sourceLanguage || DEFAULT_SOURCE_LANGUAGE);
           }
         } catch (e) {
-          sourceLang = 'en';
+          sourceLang = String(cliConfig.sourceLanguage || DEFAULT_SOURCE_LANGUAGE);
         }
       }
+    }
+
+    if (sourceLang && sourceLang !== cliConfig.sourceLanguage) {
+      await writeCliConfig(root, {
+        ...cliConfig,
+        sourceLanguage: sourceLang,
+      });
     }
 
     const result = await extractI18nextResources({

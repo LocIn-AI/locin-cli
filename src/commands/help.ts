@@ -16,7 +16,7 @@ Usage:
 Commands:
   help           Show this help
   flow           Run full flow (detect/setup/extract, optional API sync)
-  init           Create .locin-cli.json in repo root
+  init           Create/update .locin-cli.json in repo root
   scan           List files in the repo
   analyze        Detect i18next and scan untranslated strings
   extract        Generate locale resource file from discovered i18n keys
@@ -28,6 +28,7 @@ Commands:
 Flags:
   --interactive, -i     Force interactive command picker
   --yes, -y             Auto-confirm setup in flow mode
+  --reset               Used with init (reset existing config to defaults)
   --fix                 Used with analyze (autofix safe findings)
   --out <path>          Used with extract (custom output path)
   --api-base-url <url>  Used with auth/upload/translate/export

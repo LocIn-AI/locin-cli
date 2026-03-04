@@ -1,5 +1,6 @@
 import * as path from 'node:path';
-import { DEFAULT_LOCALE_OUTPUT } from '../../config/paths';
+import { DEFAULT_LOCALE_OUTPUT, DEFAULT_SOURCE_LANGUAGE, applySourceLanguageToLocalePath } from '../../config/paths';
+import { readCliConfig } from '../fs/config';
 import { fileExists, readTextFile, writeTextFile } from '../fs/workspace';
 
 type PackageJsonShape = {
@@ -24,6 +25,8 @@ function parsePackageJson(raw: string): PackageJsonShape {
 
 export async function ensureI18nextSupport(repoRoot: string): Promise<I18nextSetupResult> {
   const createdFiles: string[] = [];
+  const cliConfig = await readCliConfig(repoRoot);
+  const sourceLanguage = String(cliConfig.sourceLanguage || DEFAULT_SOURCE_LANGUAGE).trim() || DEFAULT_SOURCE_LANGUAGE;
   const packageJsonPath = path.resolve(repoRoot, 'package.json');
   const packageJsonRaw = await readTextFile(packageJsonPath);
   const packageJson = parsePackageJson(packageJsonRaw);
@@ -53,8 +56,8 @@ export async function ensureI18nextSupport(repoRoot: string): Promise<I18nextSet
       "import { initReactI18next } from 'react-i18next';",
       '',
       'void i18next.use(initReactI18next).init({',
-      "  lng: 'en',",
-      "  fallbackLng: 'en',",
+      `  lng: '${sourceLanguage}',`,
+      `  fallbackLng: '${sourceLanguage}',`,
       "  resources: {},",
       '  interpolation: {',
       '    escapeValue: false,',
@@ -69,7 +72,11 @@ export async function ensureI18nextSupport(repoRoot: string): Promise<I18nextSet
     createdFiles.push(path.relative(repoRoot, i18nSetupPath));
   }
 
-  const defaultLocalePath = path.resolve(repoRoot, DEFAULT_LOCALE_OUTPUT);
+  const localeOutputPath = applySourceLanguageToLocalePath(
+    cliConfig.localeOutputPath ?? DEFAULT_LOCALE_OUTPUT,
+    sourceLanguage,
+  );
+  const defaultLocalePath = path.resolve(repoRoot, localeOutputPath);
   if (!(await fileExists(defaultLocalePath))) {
     await writeTextFile(defaultLocalePath, '{}\n');
     createdFiles.push(path.relative(repoRoot, defaultLocalePath));

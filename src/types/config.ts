@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 export const CliConfigSchema = z.object({
+  sourceLanguage: z.string().min(1).default('en'),
   localeOutputPath: z.string().min(1).default('locales/en/translation.json'),
   sourcePatterns: z
     .array(z.string().min(1))

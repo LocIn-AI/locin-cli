@@ -1,7 +1,7 @@
 import * as path from 'node:path';
 import * as fs from 'node:fs/promises';
 import { globby } from 'globby';
-import { DEFAULT_LOCALE_OUTPUT } from '../../config/paths';
+import { DEFAULT_LOCALE_OUTPUT, applySourceLanguageToLocalePath } from '../../config/paths';
 import { readCliConfig } from '../fs/config';
 import { readTextFile, writeTextFile } from '../fs/workspace';
 
@@ -128,13 +128,7 @@ export async function extractI18nextResources(
   const config = await readCliConfig(root);
   let outputRelativePath = options.outputPath ?? config.localeOutputPath ?? DEFAULT_LOCALE_OUTPUT;
   if (options.sourceLanguage) {
-    try {
-      const lang = String(options.sourceLanguage || '').trim();
-      if (lang) {
-        outputRelativePath = outputRelativePath.replace(/([/\\])en([/\\])/, `$1${lang}$2`);
-        outputRelativePath = outputRelativePath.replace(/(^|[\\/])en([\\/]|$)/, `$1${lang}$2`);
-      }
-    } catch (e) {}
+    outputRelativePath = applySourceLanguageToLocalePath(outputRelativePath, options.sourceLanguage);
   }
   const sourcePatterns = options.sourcePatterns ?? config.sourcePatterns;
   const keyMapPath = path.resolve(root, '.locin', 'key-map.json');

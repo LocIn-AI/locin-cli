@@ -8,6 +8,7 @@ import { toErrorMessage } from '../utils/errors';
 import { fetchProjects, uploadProjectStringsFromFiles } from '../services/api/projects';
 import { select, isCancel, cancel, text } from '@clack/prompts';
 import { readCliConfig, writeCliConfig } from '../services/fs/config';
+import { DEFAULT_SOURCE_LANGUAGE } from '../config/paths';
 
 export async function uploadCommand(args: ParsedArgs = {}, repoRoot = process.cwd()) {
   const root = path.resolve(repoRoot);
@@ -26,26 +27,33 @@ export async function uploadCommand(args: ParsedArgs = {}, repoRoot = process.cw
 
     const baseUrl = typeof args['api-base-url'] === 'string' ? String(args['api-base-url']) : undefined;
     const token = typeof args.token === 'string' ? String(args.token) : undefined;
+    const cfg = await readCliConfig(root);
     let sourceLanguage = typeof args.source === 'string' ? String(args.source).trim() : '';
+    if (!sourceLanguage) {
+      sourceLanguage = String(cfg.sourceLanguage || '').trim();
+    }
 
     if (!sourceLanguage) {
       if (process.stdin.isTTY) {
         const input = await text({
           message: 'Source language',
-          placeholder: 'en',
-          defaultValue: 'en',
+          placeholder: DEFAULT_SOURCE_LANGUAGE,
+          defaultValue: String(cfg.sourceLanguage || DEFAULT_SOURCE_LANGUAGE),
         });
         if (isCancel(input)) {
           cancel('Operation cancelled.');
           process.exit(0);
         }
-        sourceLanguage = String(input ?? 'en').trim() || 'en';
+        sourceLanguage = String(input ?? DEFAULT_SOURCE_LANGUAGE).trim() || DEFAULT_SOURCE_LANGUAGE;
       } else {
-        sourceLanguage = 'en';
+        sourceLanguage = DEFAULT_SOURCE_LANGUAGE;
       }
     }
 
-    const cfg = await readCliConfig(root);
+    if (sourceLanguage !== cfg.sourceLanguage) {
+      cfg.sourceLanguage = sourceLanguage;
+      await writeCliConfig(root, cfg);
+    }
 
     const result = await withAuthenticatedApiClient(
       {

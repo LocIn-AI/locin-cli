@@ -32,7 +32,7 @@ export async function routeCommand(
       return extractCommand(args, repoRoot);
 
     case 'init':
-      return initCommand(repoRoot);
+      return initCommand(args, repoRoot);
 
     case 'upload':
       return uploadCommand(args, repoRoot);

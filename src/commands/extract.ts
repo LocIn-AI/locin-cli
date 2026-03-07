@@ -8,6 +8,7 @@ import { extractI18nextResources } from '../services/i18next/parser';
 import { fileExists } from '../services/fs/workspace';
 import { toErrorMessage } from '../utils/errors';
 import { text, isCancel, confirm } from '@clack/prompts';
+import { isJsonMode, logHuman, logError } from '../cli/output';
 
 export async function extractCommand(args: ParsedArgs = {}, repoRoot = process.cwd()) {
   const root = path.resolve(repoRoot);
@@ -19,10 +20,8 @@ export async function extractCommand(args: ParsedArgs = {}, repoRoot = process.c
     i18next.foundInitFiles.length > 0;
 
   if (!hasSomeI18nSignals) {
-    // eslint-disable-next-line no-console
-    console.error(pc.red('No obvious i18next setup found; refusing to run i18next-parser extraction.'));
-    // eslint-disable-next-line no-console
-    console.error(pc.dim('Run: locin-cli analyze (readiness scan)'));
+    logError(pc.red('No obvious i18next setup found; refusing to run i18next-parser extraction.'));
+    logError(pc.dim('Run: locin-cli analyze (readiness scan)'));
     return;
   }
 
@@ -35,7 +34,7 @@ export async function extractCommand(args: ParsedArgs = {}, repoRoot = process.c
     if (typeof args.map === 'boolean') {
       useKeyMap = Boolean(args.map) && hasKeyMap;
     } else if (hasKeyMap) {
-      if (!process.stdin.isTTY) {
+      if (!process.stdin.isTTY || isJsonMode()) {
         useKeyMap = false;
       } else {
         const useMapAnswer = await confirm({
@@ -51,7 +50,7 @@ export async function extractCommand(args: ParsedArgs = {}, repoRoot = process.c
         ? String(args.source).trim()
         : String(cliConfig.sourceLanguage || '').trim() || undefined;
     if (!sourceLang) {
-      if (!process.stdin.isTTY) {
+      if (!process.stdin.isTTY || isJsonMode()) {
         sourceLang = DEFAULT_SOURCE_LANGUAGE;
       } else {
         try {
@@ -83,18 +82,13 @@ export async function extractCommand(args: ParsedArgs = {}, repoRoot = process.c
       sourceLanguage: sourceLang,
       useKeyMap,
     });
-    // eslint-disable-next-line no-console
-    console.log(pc.green('Extraction complete'));
-    // eslint-disable-next-line no-console
-    console.log(`- scanned files: ${result.scannedFileCount}`);
-    // eslint-disable-next-line no-console
-    console.log(`- extracted keys: ${result.keyCount}`);
-    // eslint-disable-next-line no-console
-    console.log(`- key-map defaults applied: ${result.mapUsedCount}`);
-    // eslint-disable-next-line no-console
-    console.log(`- output: ${result.outputPath}`);
+    logHuman(pc.green('Extraction complete'));
+    logHuman(`- scanned files: ${result.scannedFileCount}`);
+    logHuman(`- extracted keys: ${result.keyCount}`);
+    logHuman(`- key-map defaults applied: ${result.mapUsedCount}`);
+    logHuman(`- output: ${result.outputPath}`);
+    return result;
   } catch (err) {
-    // eslint-disable-next-line no-console
-    console.error(pc.red(`Extraction failed: ${toErrorMessage(err)}`));
+    logError(pc.red(`Extraction failed: ${toErrorMessage(err)}`));
   }
 }

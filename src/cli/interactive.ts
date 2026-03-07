@@ -44,7 +44,7 @@ export async function chooseCommandInteractively(args: ParsedArgs): Promise<Inte
     {
       value: 'flow',
       label: 'Run full translation flow',
-      hint: 'Detect i18next, setup if needed, send and recieve files for translation',
+      hint: 'Full pipeline: detect, setup, extract, upload, translate, export',
     },
     { value: 'scan', label: 'Scan workspace', hint: 'List files in the current project' },
     { value: 'analyze', label: 'Analyze i18n readiness', hint: 'Detect setup and find raw strings' },

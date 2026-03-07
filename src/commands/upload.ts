@@ -100,7 +100,7 @@ export async function uploadCommand(args: ParsedArgs = {}, repoRoot = process.cw
     return result;
   } catch (error) {
     if (error instanceof DeviceAuthorizationError) {
-      logError(pc.red('Authentication failed. Please run authentication again and retry.'));
+      logError(pc.red('Authentication failed. Run: locin-cli auth login'));
       process.exit(EXIT_AUTH_FAILURE);
     }
     logError(pc.red(`Upload failed: ${toErrorMessage(error)}`));

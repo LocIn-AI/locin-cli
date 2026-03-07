@@ -8,8 +8,7 @@ import { select, multiselect, isCancel, cancel } from '@clack/prompts';
 import { readCliConfig, writeCliConfig } from '../services/fs/config';
 import { isJsonMode, logHuman, logError } from '../cli/output';
 import { EXIT_AUTH_FAILURE, EXIT_VALIDATION } from '../cli/exitCodes';
-
-const TARGET_LANGUAGES = ["en", "es", "fr", "de", "it", "pt", "ja", "ko", "zh", "ar", "ru", "nl"];
+import { TARGET_LANGUAGES } from '../config/languages';
 
 function getStringArg(args: ParsedArgs, ...names: string[]): string | undefined {
   for (const name of names) {
@@ -129,7 +128,7 @@ export async function exportCommand(args: ParsedArgs = {}, repoRoot = process.cw
     return { writtenFiles: result.writtenFiles };
   } catch (error) {
     if (error instanceof DeviceAuthorizationError) {
-      logError(pc.red('Authentication failed. Please run authentication again and retry.'));
+      logError(pc.red('Authentication failed. Run: locin-cli auth login'));
       process.exit(EXIT_AUTH_FAILURE);
     }
     logError(pc.red(`Export failed: ${toErrorMessage(error)}`));

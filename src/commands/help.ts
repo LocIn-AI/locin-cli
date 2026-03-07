@@ -1,11 +1,12 @@
 import pc from 'picocolors';
+import { logHuman, logError } from '../cli/output';
 
 export async function helpCommand(errorMessage?: string) {
   if (errorMessage) {
-    console.error(pc.red(errorMessage));
+    logError(pc.red(errorMessage));
   }
 
-  console.log(`
+  logHuman(`
 ${pc.bold('locin-cli')}
 ${pc.dim('Interactive i18n workflow for scanning, extracting, translating, and syncing files')}
 
@@ -15,7 +16,7 @@ Usage:
 
 Commands:
   help           Show this help
-  flow           Run full flow (detect/setup/extract, optional API sync)
+  flow           Run i18n pipeline (detect/setup/extract, optional upload/translate/export)
   init           Create/update .locin-cli.json in repo root
   scan           List files in the repo
   analyze        Detect i18next and scan untranslated strings
@@ -27,6 +28,7 @@ Commands:
   export         Export files from API and sync locale files
 
 Global Flags:
+  --version, -V         Show CLI version
   --interactive, -i     Force interactive command picker
   --json                Output structured JSON to stdout (human text to stderr)
   --ci                  CI mode: implies --json, disables prompts, fails on missing args
@@ -42,6 +44,15 @@ Project Selection (resolution: flag → config → env var → interactive):
   --project-id <id>     Target project ID
   LOCIN_PROJECT_ID      Env var: default project ID
 
+Flow Command (full pipeline):
+  locin-cli flow --full --project-id 42 --languages en,fr --yes
+  --full, --all         Run entire pipeline: scan → setup → extract → upload → translate → export
+  --upload              Include upload step (without --full)
+  --translate           Include translate step (without --full)
+  --export              Include export step (without --full)
+  --yes, -y             Auto-confirm setup prompts
+  --wait, -w            Wait for translation to complete (auto-enabled with --full)
+
 Translate / Export Flags:
   --languages <codes>   Comma-separated target languages (e.g. en,fr,de)
   --files <names>       Comma-separated file names to scope operation
@@ -56,8 +67,6 @@ Upload Flags:
   LOCIN_SOURCE_LANGUAGE Env var: default source language
 
 Other Flags:
-  --yes, -y             Auto-confirm setup in flow mode
-  --upload              Auto-upload in flow mode (skip prompt)
   --reset               Used with init (reset existing config to defaults)
   --fix                 Used with analyze (autofix safe findings)
   --out <path>          Used with extract (custom output path)
@@ -72,12 +81,17 @@ Exit Codes:
   2  Authentication failure
   3  Validation / missing required argument
 
-CI/CD Example:
+CI/CD Examples:
+  # Translate specific languages
   LOCIN_API_KEY=lk_xxx locin-cli translate --project-id 42 --languages en,fr --ci --wait
+
+  # Full pipeline in one command
+  LOCIN_API_KEY=lk_xxx locin-cli flow --full --project-id 42 --languages en,fr --yes --ci
 
 Notes:
   - Commands run against the nearest parent folder containing package.json.
   - In non-TTY environments, interactive prompts are automatically skipped.
   - Use --ci for scripted pipelines to get JSON output and strict validation.
+  - The flow command with --full runs all steps; individual failures won't stop the pipeline.
 `);
 }

@@ -7,7 +7,7 @@ import { runWithLoadingBar } from './loadingBar';
 import { findProjectRoot, resolveScopedWorkspaceRoot } from '../services/fs/project';
 import { toErrorMessage } from '../utils/errors';
 import { EXIT_SUCCESS, EXIT_ERROR, EXIT_AUTH_FAILURE, EXIT_VALIDATION } from './exitCodes';
-import { setJsonMode, isJsonMode, outputJson, logError, type CliResult } from './output';
+import { setJsonMode, isJsonMode, outputJson, logError, logHuman, type CliResult } from './output';
 
 function shouldShowLoader(command: string) {
   const normalized = String(command || '').toLowerCase();
@@ -26,6 +26,14 @@ function isCiMode(args: Record<string, unknown>): boolean {
 
 export async function runCli(argv = process.argv.slice(2)) {
   const args = minimist(argv);
+
+  if (args.version || args.V) {
+    const pkg = await import('../../package.json');
+    const version = (pkg as { version?: string }).version ?? 'unknown';
+    process.stdout.write(`locin-cli v${version}\n`);
+    process.exit(EXIT_SUCCESS);
+  }
+
   const ci = isCiMode(args);
   const json = Boolean(args.json) || ci;
 

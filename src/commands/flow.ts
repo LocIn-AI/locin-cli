@@ -7,6 +7,8 @@ import { extractI18nextResources } from '../services/i18next/parser';
 import { ensureI18nextSupport } from '../services/i18next/setup';
 import { toErrorMessage } from '../utils/errors';
 import { uploadCommand } from './upload';
+import { translateCommand } from './translate';
+import { exportCommand } from './export';
 import { isJsonMode, logHuman, logError } from '../cli/output';
 
 function hasFlag(args: ParsedArgs, ...names: string[]) {
@@ -28,47 +30,63 @@ function hasCompleteI18nextSetup(detection: {
   );
 }
 
+type StepResult = { ok: true; label: string } | { ok: false; label: string; error: string };
+
 export async function flowCommand(args: ParsedArgs = {}, repoRoot = process.cwd()) {
   const isTTY = process.stdin.isTTY && !isJsonMode();
+  const fullPipeline = hasFlag(args, 'full', 'all');
+  const steps: StepResult[] = [];
 
-  try {
-    const detection = await detectI18next(repoRoot);
-    const hasAnyI18nextSignal =
-      detection.hasI18nextDependency || detection.hasReactI18nextDependency || detection.foundInitFiles.length > 0;
+  function step(label: string, fn: () => Promise<void>): Promise<void> {
+    return fn().then(
+      () => { steps.push({ ok: true, label }); },
+      (err) => {
+        const msg = toErrorMessage(err);
+        steps.push({ ok: false, label, error: msg });
+        logError(pc.red(`[${label}] failed: ${msg}`));
+      },
+    );
+  }
 
-    if (!hasAnyI18nextSignal) {
-      let shouldSetup = hasFlag(args, 'yes', 'y');
+  const detection = await detectI18next(repoRoot);
+  const hasAnyI18nextSignal =
+    detection.hasI18nextDependency || detection.hasReactI18nextDependency || detection.foundInitFiles.length > 0;
 
-      if (!shouldSetup) {
-        if (!isTTY) {
-          logHuman(
-            pc.yellow('No i18next config found. Re-run with --yes to scan, bootstrap i18next support, and create locale files.'),
-          );
-          return;
-        }
+  if (!hasAnyI18nextSignal) {
+    let shouldSetup = hasFlag(args, 'yes', 'y');
 
-        const confirmed = await confirm({
-          message: 'No i18next config found. Scan app, add i18next support, and create translation file?',
-          initialValue: true,
-        });
-        if (isCancel(confirmed)) onCancel();
-        shouldSetup = Boolean(confirmed);
-      }
-
-      if (!shouldSetup) {
-        logHuman(pc.dim('Setup skipped.'));
+    if (!shouldSetup) {
+      if (!isTTY) {
+        logHuman(
+          pc.yellow('No i18next config found. Re-run with --yes to scan, bootstrap i18next support, and create locale files.'),
+        );
         return;
       }
+
+      const confirmed = await confirm({
+        message: 'No i18next config found. Scan app, add i18next support, and create translation file?',
+        initialValue: true,
+      });
+      if (isCancel(confirmed)) onCancel();
+      shouldSetup = Boolean(confirmed);
     }
 
+    if (!shouldSetup) {
+      logHuman(pc.dim('Setup skipped.'));
+      return;
+    }
+  }
+
+  await step('scan', async () => {
     const scan = await scanRawStringsWithEslint(repoRoot, { fix: false });
     logHuman(pc.bold(`Raw string scan complete: ${scan.issueCount} potential untranslated strings.`));
+  });
 
+  await step('setup', async () => {
     const setup = await ensureI18nextSupport(repoRoot);
     if (setup.packageJsonUpdated) {
       logHuman(pc.yellow('Updated package.json with i18next dependencies. Run npm install before runtime usage.'));
     }
-
     if (setup.createdFiles.length > 0) {
       logHuman(pc.green(`Created ${setup.createdFiles.length} i18n support files.`));
     }
@@ -77,35 +95,84 @@ export async function flowCommand(args: ParsedArgs = {}, repoRoot = process.cwd(
     if (hasCompleteI18nextSetup(verification)) {
       logHuman(pc.green('i18next setup verified (dependencies + init file).'));
     } else {
-      logHuman(pc.yellow('i18next setup still looks partial. Please verify package.json deps and src/i18n.ts manually.'));
+      logHuman(pc.yellow('i18next setup still looks partial. Verify package.json deps and src/i18n.ts manually.'));
     }
+  });
 
+  await step('extract', async () => {
     const extraction = await extractI18nextResources({ repoRoot });
     logHuman(pc.green(`Generated translation file: ${extraction.outputPath}`));
+  });
 
-    const redetected = await detectI18next(repoRoot);
-    if (redetected.foundLocaleFiles.length > 0) {
-      logHuman(pc.green(`Detected ${redetected.foundLocaleFiles.length} translation files ready for sync.`));
+  const redetected = await detectI18next(repoRoot);
+  if (redetected.foundLocaleFiles.length > 0) {
+    logHuman(pc.green(`Detected ${redetected.foundLocaleFiles.length} translation files ready for sync.`));
+  }
+
+  const shouldUpload = fullPipeline || hasFlag(args, 'upload');
+  const wantsUpload = shouldUpload || (isTTY && await askConfirm('Upload extracted locale files to API now?'));
+
+  if (wantsUpload && redetected.foundLocaleFiles.length > 0) {
+    await step('upload', async () => {
+      await uploadCommand(args, repoRoot);
+    });
+  }
+
+  const shouldTranslate = fullPipeline || hasFlag(args, 'translate');
+  const wantsTranslate = shouldTranslate || (isTTY && wantsUpload && await askConfirm('Start translation now?'));
+
+  if (wantsTranslate) {
+    const translateArgs = { ...args };
+    if (fullPipeline && !hasFlag(args, 'wait', 'w')) {
+      translateArgs.wait = true;
     }
+    await step('translate', async () => {
+      await translateCommand(translateArgs, repoRoot);
+    });
+  }
 
-    if (redetected.foundLocaleFiles.length > 0) {
-      let shouldUpload = hasFlag(args, 'upload');
+  const shouldExport = fullPipeline || hasFlag(args, 'export');
+  const translateOk = steps.some((s) => s.label === 'translate' && s.ok);
+  const wantsExport = shouldExport || (isTTY && translateOk && await askConfirm('Export translated files back to project?'));
 
-      if (!shouldUpload && isTTY) {
-        const answer = await confirm({
-          message: 'Upload extracted locale files to API now?',
-          initialValue: false,
-        });
-        if (isCancel(answer)) onCancel();
-        shouldUpload = Boolean(answer);
-      }
+  if (wantsExport) {
+    await step('export', async () => {
+      await exportCommand(args, repoRoot);
+    });
+  }
 
-      if (shouldUpload) {
-        await uploadCommand(args, repoRoot);
-      }
+  printSummary(steps);
+
+  const failed = steps.filter((s) => !s.ok);
+  if (failed.length > 0) {
+    return { success: false, steps, failedSteps: failed.map((s) => s.label) };
+  }
+  return { success: true, steps };
+
+  async function askConfirm(message: string): Promise<boolean> {
+    if (!isTTY) return false;
+    const answer = await confirm({ message, initialValue: true });
+    if (isCancel(answer)) onCancel();
+    return Boolean(answer);
+  }
+}
+
+function printSummary(steps: StepResult[]) {
+  if (steps.length === 0) return;
+  logHuman('');
+  logHuman(pc.bold('Pipeline summary:'));
+  for (const s of steps) {
+    if (s.ok) {
+      logHuman(`  ${pc.green('✓')} ${s.label}`);
+    } else {
+      logHuman(`  ${pc.red('✗')} ${s.label} — ${s.error}`);
     }
-  } catch (error) {
-    logError(pc.red(`Flow failed: ${toErrorMessage(error)}`));
-    throw error;
+  }
+  const passed = steps.filter((s) => s.ok).length;
+  const failed = steps.filter((s) => !s.ok).length;
+  if (failed > 0) {
+    logHuman(pc.yellow(`\n${passed}/${steps.length} steps passed, ${failed} failed.`));
+  } else {
+    logHuman(pc.green(`\nAll ${steps.length} steps completed successfully.`));
   }
 }

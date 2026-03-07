@@ -10,6 +10,7 @@ import { translateCommand } from '../commands/translate';
 import { flowCommand } from '../commands/flow';
 import { projectsCommand } from '../commands/projects';
 import { authCommand } from '../commands/auth';
+import { completionCommand } from '../commands/completion';
 
 export async function routeCommand(
   command: string,
@@ -22,6 +23,10 @@ export async function routeCommand(
     case '--help':
     case '-h':
       return helpCommand();
+
+    case '--version':
+    case '-V':
+      return;
 
     case 'scan':
       return scanCommand(workspaceRoot);
@@ -52,6 +57,11 @@ export async function routeCommand(
     case 'project':
     case 'projects':
       return projectsCommand(args, repoRoot);
+
+    case 'completion':
+    case 'completions':
+      return completionCommand(args);
+
     default:
       return helpCommand(`Unknown command: ${command}`);
   }

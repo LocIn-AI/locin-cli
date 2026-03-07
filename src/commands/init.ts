@@ -4,6 +4,7 @@ import pc from 'picocolors';
 import type { ParsedArgs } from '../cli/types';
 import { getDefaultCliConfig, syncCliConfigWithDefaults, writeCliConfig } from '../services/fs/config';
 import { toErrorMessage } from '../utils/errors';
+import { isJsonMode, logHuman, logError } from '../cli/output';
 
 function onCancel(): never {
   cancel('Operation cancelled.');
@@ -20,24 +21,20 @@ export async function initCommand(args: ParsedArgs = {}, repoRoot = process.cwd(
     const syncResult = await syncCliConfigWithDefaults(root);
 
     if (!syncResult.existed) {
-      // eslint-disable-next-line no-console
-      console.log(pc.green(`Created config: ${syncResult.configPath}`));
+      logHuman(pc.green(`Created config: ${syncResult.configPath}`));
       return;
     }
 
-    // eslint-disable-next-line no-console
-      console.log(pc.green(`Existing config found: ${syncResult.configPath}`));
+    logHuman(pc.green(`Existing config found: ${syncResult.configPath}`));
 
     if (syncResult.updated) {
-      // eslint-disable-next-line no-console
-      console.log(pc.green(`Updated config with new fields/defaults: ${syncResult.configPath}`));
+      logHuman(pc.green(`Updated config with new fields/defaults: ${syncResult.configPath}`));
     } else {
-      // eslint-disable-next-line no-console
-      console.log(pc.dim(`Config already up to date: ${syncResult.configPath}`));
+      logHuman(pc.dim(`Config already up to date: ${syncResult.configPath}`));
     }
 
     let shouldReset = hasFlag(args, 'reset');
-    if (!shouldReset && process.stdout.isTTY) {
+    if (!shouldReset && process.stdout.isTTY && !isJsonMode()) {
       const answer = await confirm({
         message: 'Reset it to fresh defaults?',
         initialValue: false,
@@ -48,15 +45,12 @@ export async function initCommand(args: ParsedArgs = {}, repoRoot = process.cwd(
 
     if (shouldReset) {
       const configPath = await writeCliConfig(root, getDefaultCliConfig());
-      // eslint-disable-next-line no-console
-      console.log(pc.yellow(`Config reset to defaults: ${configPath}`));
+      logHuman(pc.yellow(`Config reset to defaults: ${configPath}`));
       return;
     }
 
-    // eslint-disable-next-line no-console
-    console.log(pc.dim('Kept existing config values.'));
+    logHuman(pc.dim('Kept existing config values.'));
   } catch (error) {
-    // eslint-disable-next-line no-console
-    console.error(pc.red(`Init failed: ${toErrorMessage(error)}`));
+    logError(pc.red(`Init failed: ${toErrorMessage(error)}`));
   }
 }

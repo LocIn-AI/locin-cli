@@ -138,8 +138,7 @@ async function promptProjectName(): Promise<string> {
       validateProjectNameOrThrow(name);
       return name;
     } catch (error) {
-      // eslint-disable-next-line no-console
-      console.log(pc.yellow(toErrorMessage(error)));
+      logHuman(pc.yellow(toErrorMessage(error)));
     }
   }
 }
@@ -249,8 +248,7 @@ async function runInteractiveProjectActions(
   if (action === 'switch') {
     cfg.projectId = selected.id;
     await writeCliConfig(repoRoot, cfg);
-    // eslint-disable-next-line no-console
-    console.log(pc.green(`Active project: ${selected.name} (${selected.id})`));
+    logHuman(pc.green(`Active project: ${selected.name} (${selected.id})`));
 
     const shouldPull = await confirm({
       message: 'Pull locale files for this project now?',
@@ -260,8 +258,7 @@ async function runInteractiveProjectActions(
 
     if (shouldPull) {
       const written = await onPull(selected.id);
-      // eslint-disable-next-line no-console
-      console.log(pc.green(`Pulled and overwrote ${written} locale files.`));
+      logHuman(pc.green(`Pulled and overwrote ${written} locale files.`));
     }
     return 'exit';
   }
@@ -274,14 +271,12 @@ async function runInteractiveProjectActions(
   if (!shouldDelete) return 'continue';
 
   await onDelete(selected.id);
-  // eslint-disable-next-line no-console
-  console.log(pc.green(`Deleted project ${selected.name} (${selected.id}).`));
+  logHuman(pc.green(`Deleted project ${selected.name} (${selected.id}).`));
 
   if (cfg.projectId === selected.id) {
     cfg.projectId = undefined;
     await writeCliConfig(repoRoot, cfg);
-    // eslint-disable-next-line no-console
-    console.log(pc.yellow('Cleared active project from config.'));
+    logHuman(pc.yellow('Cleared active project from config.'));
   }
 
   return 'continue';
@@ -298,8 +293,7 @@ async function runInteractiveProjectMenu(
 ) {
   const projects = await hooks.list();
   if (projects.length === 0) {
-    // eslint-disable-next-line no-console
-    console.log(pc.yellow('No projects available. Create one with: locin-cli project create <name>'));
+    logHuman(pc.yellow('No projects available. Create one with: locin-cli project create <name>'));
     return;
   }
 
@@ -329,8 +323,7 @@ function printProjects(projects: ProjectSummary[], activeProjectId?: number) {
 }
 
 function printUsage() {
-  // eslint-disable-next-line no-console
-  console.log(`
+  logHuman(`
 ${pc.bold('Projects command usage')}
   locin-cli project list
   locin-cli project create <name> [--switch]
@@ -393,8 +386,7 @@ export async function projectsCommand(args: ParsedArgs = {}, repoRoot = process.
           validateProjectNameOrThrow(name);
 
           const created = await createProject(client, { name });
-          // eslint-disable-next-line no-console
-          console.log(pc.green(`Created project ${created.name} (${created.id}).`));
+          logHuman(pc.green(`Created project ${created.name} (${created.id}).`));
 
           let shouldSwitch = hasFlag(args, 'switch', 's');
           if (!shouldSwitch && process.stdin.isTTY) {
@@ -409,8 +401,7 @@ export async function projectsCommand(args: ParsedArgs = {}, repoRoot = process.
           if (shouldSwitch) {
             cfg.projectId = created.id;
             await writeCliConfig(repoRoot, cfg);
-            // eslint-disable-next-line no-console
-            console.log(pc.green(`Active project set to ${created.id}.`));
+            logHuman(pc.green(`Active project set to ${created.id}.`));
           }
           return;
         }
@@ -436,8 +427,7 @@ export async function projectsCommand(args: ParsedArgs = {}, repoRoot = process.
 
           cfg.projectId = target.id;
           await writeCliConfig(repoRoot, cfg);
-          // eslint-disable-next-line no-console
-          console.log(pc.green(`Active project: ${target.name} (${target.id})`));
+          logHuman(pc.green(`Active project: ${target.name} (${target.id})`));
           return;
         }
 
@@ -471,16 +461,11 @@ export async function projectsCommand(args: ParsedArgs = {}, repoRoot = process.
           const strings = target._count?.strings ?? 0;
           const access = target.accessScope ?? (target.canEdit === false ? 'view' : 'edit');
 
-          // eslint-disable-next-line no-console
-          console.log(pc.green(`Project ${details.name} (${details.id})`));
-          // eslint-disable-next-line no-console
-          console.log(`- strings: ${strings}`);
-          // eslint-disable-next-line no-console
-          console.log(`- files: ${fileCount}`);
-          // eslint-disable-next-line no-console
-          console.log(`- access: ${access}`);
-          // eslint-disable-next-line no-console
-          console.log(`- active: ${cfg.projectId === details.id ? 'yes' : 'no'}`);
+          logHuman(pc.green(`Project ${details.name} (${details.id})`));
+          logHuman(`- strings: ${strings}`);
+          logHuman(`- files: ${fileCount}`);
+          logHuman(`- access: ${access}`);
+          logHuman(`- active: ${cfg.projectId === details.id ? 'yes' : 'no'}`);
           return;
         }
 
@@ -517,20 +502,17 @@ export async function projectsCommand(args: ParsedArgs = {}, repoRoot = process.
           }
 
           if (!shouldDelete) {
-            // eslint-disable-next-line no-console
-            console.log(pc.dim('Delete skipped.'));
+            logHuman(pc.dim('Delete skipped.'));
             return;
           }
 
           await deleteProject(client, target.id);
-          // eslint-disable-next-line no-console
-          console.log(pc.green(`Deleted project ${target.name} (${target.id}).`));
+          logHuman(pc.green(`Deleted project ${target.name} (${target.id}).`));
 
           if (cfg.projectId === target.id) {
             cfg.projectId = undefined;
             await writeCliConfig(repoRoot, cfg);
-            // eslint-disable-next-line no-console
-            console.log(pc.yellow('Cleared active project from config.'));
+            logHuman(pc.yellow('Cleared active project from config.'));
           }
           return;
         }
@@ -540,7 +522,7 @@ export async function projectsCommand(args: ParsedArgs = {}, repoRoot = process.
     );
   } catch (error) {
     if (error instanceof DeviceAuthorizationError) {
-      logError(pc.red('Authentication failed. Please run authentication again and retry.'));
+      logError(pc.red('Authentication failed. Run: locin-cli auth login'));
       process.exit(EXIT_AUTH_FAILURE);
     }
 

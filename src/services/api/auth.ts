@@ -60,6 +60,7 @@ export type RunDeviceFlowOptions = {
   openBrowser?: boolean;
   cachePath?: string;
   onVerificationUrl?: (url: string) => void;
+  onInfo?: (message: string) => void;
 };
 
 export class DeviceAuthorizationError extends Error {
@@ -176,43 +177,83 @@ export async function refreshCliToken(
   });
 }
 
-export async function openVerificationUrl(url: string): Promise<void> {
+type OpenBrowserAttempt = {
+  command: string;
+  args: string[];
+};
+
+function buildBrowserAttempts(url: string): OpenBrowserAttempt[] {
+  const attempts: OpenBrowserAttempt[] = [];
+  const browserEnv = String(process.env.BROWSER ?? '').trim();
+
+  if (browserEnv) {
+    attempts.push({ command: browserEnv, args: [url] });
+  }
+
+  if (process.platform === 'win32') {
+    attempts.push({ command: 'cmd', args: ['/c', 'start', '', url] });
+  } else if (process.platform === 'darwin') {
+    attempts.push({ command: '/usr/bin/open', args: [url] });
+    attempts.push({ command: 'open', args: [url] });
+  } else {
+    attempts.push({ command: 'xdg-open', args: [url] });
+    attempts.push({ command: 'gio', args: ['open', url] });
+    attempts.push({ command: 'sensible-browser', args: [url] });
+  }
+
+  return attempts;
+}
+
+function openVerificationUrlWithAttempt(attempt: OpenBrowserAttempt): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    const child = spawn(attempt.command, attempt.args, {
+      detached: true,
+      stdio: 'ignore',
+      shell: false,
+      env: process.env,
+    });
+
+    let handled = false;
+    child.once('error', (err) => {
+      if (handled) return;
+      handled = true;
+      reject(new DeviceAuthorizationError('open_failed', err.message));
+    });
+
+    child.once('spawn', () => {
+      if (handled) return;
+      handled = true;
+      child.unref();
+      resolve();
+    });
+  });
+}
+
+export async function openVerificationUrl(
+  url: string,
+): Promise<{ opened: boolean; errorMessage?: string }> {
   const trimmedUrl = String(url ?? '').trim();
   if (!trimmedUrl) {
     throw new DeviceAuthorizationError('missing_verification_url', 'verification url is required');
   }
 
-  await new Promise<void>((resolve, reject) => {
-    let command: string;
-    let args: string[];
+  const attempts = buildBrowserAttempts(trimmedUrl);
+  const errors: string[] = [];
 
-    
-    if (process.platform === 'win32') {
-      command = 'cmd';
-      args = ['/c', 'start', '', trimmedUrl];
-    } else if (process.platform === 'darwin') {
-      // macOS: use explicit path to avoid PATH issues in IDE/terminal
-      command = '/usr/bin/open';
-      args = [trimmedUrl];
-    } else {
-      command = 'xdg-open';
-      args = [trimmedUrl];
+  for (const attempt of attempts) {
+    try {
+      await openVerificationUrlWithAttempt(attempt);
+      return { opened: true };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      errors.push(`${attempt.command}: ${message}`);
     }
+  }
 
-    const child = spawn(command, args, {
-      detached: true,
-      stdio: 'ignore',
-      shell: false,
-      // Preserve full env on macOS for Launch Services
-      env: process.env,
-    });
-
-    child.on('error', (err) => reject(new DeviceAuthorizationError('open_failed', err.message)));
-    child.once('spawn', () => {
-      child.unref();
-      resolve();
-    });
-  });
+  return {
+    opened: false,
+    errorMessage: errors.join(' | '),
+  };
 }
 
 export async function pollForDeviceToken(
@@ -264,7 +305,15 @@ export async function runDeviceAuthorizationFlow(
   if (verificationUrl) {
     options.onVerificationUrl?.(verificationUrl);
     if (options.openBrowser !== false) {
-      await openVerificationUrl(verificationUrl);
+      const openResult = await openVerificationUrl(verificationUrl);
+      if (openResult.opened) {
+        options.onInfo?.('Browser launch requested.');
+      } else {
+        options.onInfo?.('Could not open a browser automatically. Continue by opening the URL manually.');
+        if (openResult.errorMessage) {
+          options.onInfo?.(`Browser launch details: ${openResult.errorMessage}`);
+        }
+      }
     }
   }
 

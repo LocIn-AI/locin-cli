@@ -21,6 +21,7 @@ Commands:
   analyze        Detect i18next and scan untranslated strings
   extract        Generate locale resource file from discovered i18n keys
   auth           Authenticate CLI (login/logout/status)
+  project        Manage projects (list/create/delete/switch/info)
   upload         Upload files to API
   translate      Start translation batch for a project
   export         Export files from API and sync locale files
@@ -33,6 +34,8 @@ Flags:
   --out <path>          Used with extract (custom output path)
   --api-base-url <url>  Used with auth/upload/translate/export
   --token <token>       Used with auth/upload/translate/export
+  --name <name>         Used with project create
+  --project <ref>       Used with project switch/info/delete
   --locale <code>       Used with export (single locale)
   --map                 Used with extract (force key-map usage)
 

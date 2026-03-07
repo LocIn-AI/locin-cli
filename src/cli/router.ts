@@ -8,6 +8,7 @@ import { uploadCommand } from '../commands/upload';
 import { exportCommand } from '../commands/export';
 import { translateCommand } from '../commands/translate';
 import { flowCommand } from '../commands/flow';
+import { projectsCommand } from '../commands/projects';
 import { authCommand } from '../commands/auth';
 
 export async function routeCommand(
@@ -44,10 +45,13 @@ export async function routeCommand(
       return exportCommand(args, repoRoot);
 
     case 'auth':
-      return authCommand(args);
+      return authCommand(args, repoRoot);
 
     case 'flow':
       return flowCommand(args, repoRoot);
+    case 'project':
+    case 'projects':
+      return projectsCommand(args, repoRoot);
     default:
       return helpCommand(`Unknown command: ${command}`);
   }

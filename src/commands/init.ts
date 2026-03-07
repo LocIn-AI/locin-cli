@@ -25,6 +25,9 @@ export async function initCommand(args: ParsedArgs = {}, repoRoot = process.cwd(
       return;
     }
 
+    // eslint-disable-next-line no-console
+      console.log(pc.green(`Existing config found: ${syncResult.configPath}`));
+
     if (syncResult.updated) {
       // eslint-disable-next-line no-console
       console.log(pc.green(`Updated config with new fields/defaults: ${syncResult.configPath}`));
@@ -36,7 +39,7 @@ export async function initCommand(args: ParsedArgs = {}, repoRoot = process.cwd(
     let shouldReset = hasFlag(args, 'reset');
     if (!shouldReset && process.stdout.isTTY) {
       const answer = await confirm({
-        message: 'Existing config detected. Reset it to fresh defaults?',
+        message: 'Reset it to fresh defaults?',
         initialValue: false,
       });
       if (isCancel(answer)) onCancel();

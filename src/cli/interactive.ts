@@ -50,6 +50,7 @@ export async function chooseCommandInteractively(args: ParsedArgs): Promise<Inte
     { value: 'analyze', label: 'Analyze i18n readiness', hint: 'Detect setup and find raw strings' },
     { value: 'extract', label: 'Extract locale keys', hint: 'Generate resource file from keys' },
     { value: 'auth', label: 'Authenticate CLI', hint: 'Login/logout/status for API access' },
+    { value: 'project', label: 'Manage project', hint: 'List/create/delete/switch/info projects' },
     { value: 'upload', label: 'Upload for translation', hint: 'Send source files to API' },
     { value: 'translate', label: 'Translate project', hint: 'Start project translation job' },
     { value: 'export', label: 'Export translations', hint: 'Fetch translated files and write them' },

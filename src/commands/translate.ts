@@ -3,7 +3,7 @@ import type { ParsedArgs } from '../cli/types';
 import { withAuthenticatedApiClient } from '../services/api/session';
 import { DeviceAuthorizationError } from '../services/api/auth';
 import { toErrorMessage } from '../utils/errors';
-import { fetchProjectById, fetchProjects, translateProjectBatch } from '../services/api/projects';
+import { fetchProjectById, translateProjectBatch } from '../services/api/projects';
 import { select, multiselect, isCancel, cancel } from '@clack/prompts';
 import { readCliConfig, writeCliConfig } from '../services/fs/config';
 
@@ -29,23 +29,7 @@ export async function translateCommand(args: ParsedArgs = {}, repoRoot = process
         let projectId = cfg.projectId ?? undefined;
 
         if (!projectId) {
-          const projects = await fetchProjects(client);
-          if (projects.length === 0) {
-            throw new Error('No projects available in the API.');
-          }
-
-          const pickedProject = await select({
-            message: 'Select a project to translate',
-            options: projects.map((p) => ({ value: String(p.id), label: `${p.name} (id: ${p.id}, string count: ${p._count?.strings ?? 0})` })),
-          });
-          if (isCancel(pickedProject)) {
-            cancel('Operation cancelled.');
-            process.exit(0);
-          }
-
-          projectId = Number(pickedProject);
-          cfg.projectId = projectId;
-          await writeCliConfig(repoRoot, cfg);
+          throw new Error('No active project selected. Use: locin-cli project switch <id|name>');
         }
 
         const project = await fetchProjectById(client, Number(projectId));

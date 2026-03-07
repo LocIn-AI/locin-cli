@@ -11,6 +11,10 @@ type Project = {
   name: string;
   files?: string[];
   _count?: { strings?: number };
+  canEdit?: boolean;
+  accessScope?: string;
+  createdAt?: string;
+  updatedAt?: string;
 };
 
 export async function fetchProjects(client: AxiosInstance): Promise<Project[]> {
@@ -23,6 +27,16 @@ export async function fetchProjects(client: AxiosInstance): Promise<Project[]> {
 
 export async function fetchProjectById(client: AxiosInstance, projectId: number): Promise<Project> {
   const res = await client.get<Project>(`/api/v1/projects/${projectId}`);
+  return res.data;
+}
+
+export async function createProject(client: AxiosInstance, payload: { name: string }): Promise<Project> {
+  const res = await client.post<Project>('/api/v1/projects', payload);
+  return res.data;
+}
+
+export async function deleteProject(client: AxiosInstance, projectId: number): Promise<{ deleted: boolean }> {
+  const res = await client.delete<{ deleted: boolean }>(`/api/v1/projects/${projectId}`);
   return res.data;
 }
 

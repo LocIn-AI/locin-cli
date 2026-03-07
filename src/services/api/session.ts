@@ -105,7 +105,6 @@ export async function ensureAuthenticatedApiClient(
 
   const refreshed = await refreshIfPossible(anonymousClient, cachedSession, options);
   if (refreshed) {
-    options.onInfo?.('Session refreshed.');
     return {
       client: createApiClient(baseUrl, refreshed.accessToken),
       session: refreshed,

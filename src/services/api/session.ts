@@ -57,7 +57,7 @@ async function runWriteSession(session: CliAuthSession, cachePath?: string) {
 export async function authenticateCli(
   options: ApiAuthOptions = {},
 ): Promise<{ client: AxiosInstance; session: CliAuthSession; baseUrl: string }> {
-  const baseUrl = String(options.baseUrl ?? DEFAULT_API_BASE_URL).trim() || DEFAULT_API_BASE_URL;
+  const baseUrl = String(options.baseUrl ?? process.env.LOCIN_API_BASE_URL ?? DEFAULT_API_BASE_URL).trim() || DEFAULT_API_BASE_URL;
   const anonymousClient = createApiClient(baseUrl);
 
   const session = await runDeviceAuthorizationFlow(anonymousClient, {
@@ -82,11 +82,15 @@ export async function authenticateCli(
 export async function ensureAuthenticatedApiClient(
   options: ApiAuthOptions = {},
 ): Promise<{ client: AxiosInstance; session: CliAuthSession | null; baseUrl: string }> {
-  const baseUrl = String(options.baseUrl ?? DEFAULT_API_BASE_URL).trim() || DEFAULT_API_BASE_URL;
+  const baseUrl = String(options.baseUrl ?? process.env.LOCIN_API_BASE_URL ?? DEFAULT_API_BASE_URL).trim() || DEFAULT_API_BASE_URL;
 
-  if (typeof options.token === 'string' && options.token.trim().length > 0) {
+  const effectiveToken = (typeof options.token === 'string' && options.token.trim().length > 0)
+    ? options.token.trim()
+    : (process.env.LOCIN_API_KEY ?? '').trim() || undefined;
+
+  if (effectiveToken) {
     return {
-      client: createApiClient(baseUrl, options.token.trim()),
+      client: createApiClient(baseUrl, effectiveToken),
       session: null,
       baseUrl,
     };

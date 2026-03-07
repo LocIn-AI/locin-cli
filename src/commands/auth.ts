@@ -5,6 +5,7 @@ import { clearCliAuthSession, readCliAuthSession } from '../services/api/auth';
 import { findProjectRoot } from '../services/fs/project';
 import { readCliConfig, writeCliConfig } from '../services/fs/config';
 import { toErrorMessage } from '../utils/errors';
+import { isJsonMode, logHuman, logError } from '../cli/output';
 
 type JwtPayload = Record<string, unknown>;
 
@@ -69,28 +70,22 @@ export async function authCommand(args: ParsedArgs = {}, repoRoot = process.cwd(
   try {
     if (subcommand === 'logout') {
       await clearCliAuthSession();
-      // eslint-disable-next-line no-console
-      console.log(pc.green('Logged out.'));
+      logHuman(pc.green('Logged out.'));
       return true;
     }
 
     if (subcommand === 'status' || subcommand === 'whoami') {
       const session = await readCliAuthSession();
       if (!session) {
-        // eslint-disable-next-line no-console
-        console.log(pc.yellow('Not authenticated.'));
+        logHuman(pc.yellow('Not authenticated.'));
         return true;
       }
 
-      // eslint-disable-next-line no-console
-      console.log(pc.green('Authenticated session found.'));
-      // eslint-disable-next-line no-console
-      console.log(`- token type: ${session.tokenType}`);
-      // eslint-disable-next-line no-console
-      console.log(`- obtained at: ${session.obtainedAt}`);
+      logHuman(pc.green('Authenticated session found.'));
+      logHuman(`- token type: ${session.tokenType}`);
+      logHuman(`- obtained at: ${session.obtainedAt}`);
       if (session.expiresAt) {
-        // eslint-disable-next-line no-console
-        console.log(`- expires at: ${session.expiresAt}`);
+        logHuman(`- expires at: ${session.expiresAt}`);
       }
       return true;
     }
@@ -98,12 +93,10 @@ export async function authCommand(args: ParsedArgs = {}, repoRoot = process.cwd(
     const previousSession = await readCliAuthSession();
     const authResult = await authenticateCli({
       baseUrl,
-      interactive: process.stdin.isTTY,
+      interactive: process.stdin.isTTY && !isJsonMode(),
       onInfo: (message) => {
-        // eslint-disable-next-line no-console
         const isUrl = typeof message === 'string' && /^https?:\/\//.test(message);
-        // eslint-disable-next-line no-console
-        console.log(isUrl ? pc.cyan(message) : pc.dim(message));
+        logHuman(isUrl ? pc.cyan(message) : pc.dim(message));
       },
     });
 
@@ -119,12 +112,10 @@ export async function authCommand(args: ParsedArgs = {}, repoRoot = process.cwd(
       }
     }
 
-    // eslint-disable-next-line no-console
-    console.log(pc.green('Authentication successful.'));
+    logHuman(pc.green('Authentication successful.'));
     return true;
   } catch (error) {
-    // eslint-disable-next-line no-console
-    console.error(pc.red(`Auth failed: ${toErrorMessage(error)}`));
+    logError(pc.red(`Auth failed: ${toErrorMessage(error)}`));
     return false;
   }
 }

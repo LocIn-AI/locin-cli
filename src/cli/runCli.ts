@@ -6,14 +6,13 @@ import { chooseCommandInteractively } from './interactive';
 import { runWithLoadingBar } from './loadingBar';
 import { findProjectRoot, resolveScopedWorkspaceRoot } from '../services/fs/project';
 import { toErrorMessage } from '../utils/errors';
+import { EXIT_SUCCESS, EXIT_ERROR, EXIT_AUTH_FAILURE, EXIT_VALIDATION } from './exitCodes';
+import { setJsonMode, isJsonMode, outputJson, logError, type CliResult } from './output';
 
 function shouldShowLoader(command: string) {
   const normalized = String(command || '').toLowerCase();
   if (['help', '--help', '-h'].includes(normalized)) return false;
-
-  // Commands that prompt users (auth/project selection/confirmations) should not be wrapped with the global spinner.
   if (['upload', 'export', 'auth', 'analyze', 'flow', 'translate', 'projects', 'project'].includes(normalized)) return false;
-
   return true;
 }
 
@@ -21,12 +20,31 @@ function requiresProjectRoot(command: string) {
   return !['help', '--help', '-h'].includes(command);
 }
 
-export async function runCli(argv = process.argv.slice(2)) {
-  intro(pc.cyan('locin'));
+function isCiMode(args: Record<string, unknown>): boolean {
+  return Boolean(args.ci) || Boolean(process.env.CI);
+}
 
+export async function runCli(argv = process.argv.slice(2)) {
   const args = minimist(argv);
+  const ci = isCiMode(args);
+  const json = Boolean(args.json) || ci;
+
+  if (json) {
+    setJsonMode(true);
+  }
+
+  if (!json) {
+    intro(pc.cyan('locin'));
+  }
+
   const hasCommand = Array.isArray(args._) && args._[0] != null;
-  const interactiveMode = !hasCommand || Boolean(args.interactive) || Boolean(args.i);
+  const interactiveMode = !ci && (!hasCommand || Boolean(args.interactive) || Boolean(args.i));
+
+  if (ci && !hasCommand) {
+    logError(pc.red('No command specified. CI mode requires an explicit command.'));
+    if (json) outputJson({ ok: false, command: '', error: 'No command specified' } satisfies CliResult);
+    process.exit(EXIT_VALIDATION);
+  }
 
   const execute = async (command: string, commandArgs: Record<string, unknown>) => {
     let repoRoot = process.cwd();
@@ -34,10 +52,8 @@ export async function runCli(argv = process.argv.slice(2)) {
     if (requiresProjectRoot(command)) {
       const project = await findProjectRoot(repoRoot);
       if (!project) {
-        // eslint-disable-next-line no-console
-        console.error(pc.red('No package.json found in current directory or parent directories.'));
-        // eslint-disable-next-line no-console
-        console.error(pc.dim('Run this command inside a project with package.json.'));
+        logError(pc.red('No package.json found in current directory or parent directories.'));
+        logError(pc.dim('Run this command inside a project with package.json.'));
         return undefined;
       }
       repoRoot = project.repoRoot;
@@ -46,13 +62,12 @@ export async function runCli(argv = process.argv.slice(2)) {
         const scopeValue = typeof commandArgs.scope === 'string' ? String(commandArgs.scope) : undefined;
         workspaceRoot = resolveScopedWorkspaceRoot(repoRoot, scopeValue);
       } catch (error) {
-        // eslint-disable-next-line no-console
-        console.error(pc.red(`Invalid scope: ${toErrorMessage(error)}`));
+        logError(pc.red(`Invalid scope: ${toErrorMessage(error)}`));
         return undefined;
       }
     }
 
-    if (shouldShowLoader(command)) {
+    if (shouldShowLoader(command) && !json) {
       let result: unknown;
       await runWithLoadingBar(`Running ${command}`, async () => {
         result = await routeCommand(command, commandArgs, repoRoot, workspaceRoot);
@@ -64,21 +79,38 @@ export async function runCli(argv = process.argv.slice(2)) {
     return routeCommand(command, commandArgs, repoRoot, workspaceRoot);
   };
 
-  if (!interactiveMode) {
-    const command = hasCommand ? String(args._?.[0]) : '';
-    await execute(command, args);
-    return;
-  }
-
-  while (true) {
-    const iterationArgs = { ...args, _: [] as Array<string | number> };
-    const selected = await chooseCommandInteractively(iterationArgs);
-    const result = await execute(selected.command, iterationArgs);
-
-    if (selected.command === 'auth' && result === true) {
-      continue;
+  try {
+    if (!interactiveMode) {
+      const command = hasCommand ? String(args._?.[0]) : '';
+      const result = await execute(command, args);
+      if (json) {
+        outputJson({ ok: true, command, data: result ?? null } satisfies CliResult);
+      }
+      process.exit(EXIT_SUCCESS);
+      return;
     }
 
-    return;
+    while (true) {
+      const iterationArgs = { ...args, _: [] as Array<string | number> };
+      const selected = await chooseCommandInteractively(iterationArgs);
+      const result = await execute(selected.command, iterationArgs);
+
+      if (selected.command === 'auth' && result === true) {
+        continue;
+      }
+
+      process.exit(EXIT_SUCCESS);
+      return;
+    }
+  } catch (error) {
+    const message = toErrorMessage(error);
+    const isAuth = message.includes('auth') || message.includes('401') || message.includes('403');
+    const code = isAuth ? EXIT_AUTH_FAILURE : EXIT_ERROR;
+
+    logError(pc.red(message));
+    if (json) {
+      outputJson({ ok: false, command: hasCommand ? String(args._?.[0]) : '', error: message } satisfies CliResult);
+    }
+    process.exit(code);
   }
 }

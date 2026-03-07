@@ -6,30 +6,64 @@ import { toErrorMessage } from '../utils/errors';
 import { fetchProjectById, exportProjectAndSync } from '../services/api/projects';
 import { select, multiselect, isCancel, cancel } from '@clack/prompts';
 import { readCliConfig, writeCliConfig } from '../services/fs/config';
+import { isJsonMode, logHuman, logError } from '../cli/output';
+import { EXIT_AUTH_FAILURE, EXIT_VALIDATION } from '../cli/exitCodes';
 
 const TARGET_LANGUAGES = ["en", "es", "fr", "de", "it", "pt", "ja", "ko", "zh", "ar", "ru", "nl"];
 
+function getStringArg(args: ParsedArgs, ...names: string[]): string | undefined {
+  for (const name of names) {
+    const val = args[name];
+    if (typeof val === 'string' && val.trim()) return val.trim();
+  }
+  return undefined;
+}
+
+function getListArg(args: ParsedArgs, ...names: string[]): string[] | undefined {
+  for (const name of names) {
+    const val = args[name];
+    if (typeof val === 'string' && val.trim()) {
+      return val.split(',').map((s) => s.trim()).filter(Boolean);
+    }
+    if (Array.isArray(val)) {
+      return val.map((s) => String(s).trim()).filter(Boolean);
+    }
+  }
+  return undefined;
+}
+
+function getNumberArg(args: ParsedArgs, ...names: string[]): number | undefined {
+  for (const name of names) {
+    const val = args[name];
+    if (typeof val === 'number' && Number.isFinite(val)) return val;
+    if (typeof val === 'string' && /^\d+$/.test(val.trim())) return Number(val.trim());
+  }
+  return undefined;
+}
+
 export async function exportCommand(args: ParsedArgs = {}, repoRoot = process.cwd()) {
   try {
-    const baseUrl = typeof args['api-base-url'] === 'string' ? String(args['api-base-url']) : undefined;
-    const token = typeof args.token === 'string' ? String(args.token) : undefined;
+    const baseUrl = getStringArg(args, 'api-base-url');
+    const token = getStringArg(args, 'token');
+    const isTTY = process.stdin.isTTY && !isJsonMode();
 
     const result = await withAuthenticatedApiClient(
       {
         baseUrl,
         token,
-        interactive: process.stdin.isTTY,
-        onInfo: (message) => {
-          // eslint-disable-next-line no-console
-          console.log(pc.dim(message));
-        },
+        interactive: isTTY,
+        onInfo: (message) => logHuman(pc.dim(message)),
       },
       async (client) => {
         const cfg = await readCliConfig(repoRoot);
-        let projectId = cfg.projectId ?? undefined;
+
+        const projectId = getNumberArg(args, 'project-id', 'project')
+          ?? cfg.projectId
+          ?? (process.env.LOCIN_PROJECT_ID ? Number(process.env.LOCIN_PROJECT_ID) : undefined);
 
         if (!projectId) {
-          throw new Error('No active project selected. Use: locin-cli project switch <id|name>');
+          logError(pc.red('No project specified. Use --project-id <id> or set LOCIN_PROJECT_ID.'));
+          process.exit(EXIT_VALIDATION);
         }
 
         const project = await fetchProjectById(client, Number(projectId));
@@ -37,54 +71,50 @@ export async function exportCommand(args: ParsedArgs = {}, repoRoot = process.cw
           ? project.files.filter((f) => typeof f === 'string' && f.trim().length > 0)
           : [];
 
-        const scope = await select({
-          message: 'Export whole project or specific files?',
-          options: [
-            { value: 'all', label: 'Whole project' },
-            { value: 'files', label: 'Specific files' },
-          ],
-          initialValue: 'all',
-        });
-        if (isCancel(scope)) {
-          cancel('Operation cancelled.');
-          process.exit(0);
+        let fileNames = getListArg(args, 'files', 'file');
+        if (!fileNames && isTTY) {
+          const scope = await select({
+            message: 'Export whole project or specific files?',
+            options: [
+              { value: 'all', label: 'Whole project' },
+              { value: 'files', label: 'Specific files' },
+            ],
+            initialValue: 'all',
+          });
+          if (isCancel(scope)) { cancel('Operation cancelled.'); process.exit(0); }
+
+          if (scope === 'files') {
+            if (projectFiles.length === 0) throw new Error('This project has no files to select.');
+            const pickedFiles = await multiselect({
+              message: 'Select files to export',
+              options: projectFiles.map((f) => ({ value: f, label: f })),
+              required: true,
+            });
+            if (isCancel(pickedFiles)) { cancel('Operation cancelled.'); process.exit(0); }
+            fileNames = (pickedFiles as string[]).map((v) => String(v));
+            if (fileNames.length === 0) throw new Error('No files selected for export.');
+          }
         }
 
-        let fileNames: string[] | undefined;
-        if (scope === 'files') {
-          if (projectFiles.length === 0) {
-            throw new Error('This project has no files to select.');
-          }
+        let languages = getListArg(args, 'languages', 'lang', 'l');
+        if (!languages) {
+          const envLangs = (process.env.LOCIN_LANGUAGES ?? '').trim();
+          if (envLangs) languages = envLangs.split(',').map((s) => s.trim()).filter(Boolean);
+        }
 
-          const pickedFiles = await multiselect({
-            message: 'Select files to export',
-            options: projectFiles.map((f) => ({ value: f, label: f })),
+        if (!languages && isTTY) {
+          const pickedLanguages = await multiselect({
+            message: 'Select languages to export',
+            options: TARGET_LANGUAGES.map((code) => ({ value: code, label: code })),
             required: true,
           });
-          if (isCancel(pickedFiles)) {
-            cancel('Operation cancelled.');
-            process.exit(0);
-          }
-
-          fileNames = (pickedFiles as string[]).map((v) => String(v));
-          if (fileNames.length === 0) {
-            throw new Error('No files selected for export.');
-          }
+          if (isCancel(pickedLanguages)) { cancel('Operation cancelled.'); process.exit(0); }
+          languages = (pickedLanguages as string[]).map((code) => String(code).trim()).filter(Boolean);
         }
 
-        const pickedLanguages = await multiselect({
-          message: 'Select languages to export',
-          options: TARGET_LANGUAGES.map((code) => ({ value: code, label: code })),
-          required: true,
-        });
-        if (isCancel(pickedLanguages)) {
-          cancel('Operation cancelled.');
-          process.exit(0);
-        }
-
-        const languages = (pickedLanguages as string[]).map((code) => String(code).trim()).filter(Boolean);
-        if (languages.length === 0) {
-          throw new Error('No languages selected for export.');
+        if (!languages || languages.length === 0) {
+          logError(pc.red('No languages specified. Use --languages en,fr,de or set LOCIN_LANGUAGES.'));
+          process.exit(EXIT_VALIDATION);
         }
 
         return exportProjectAndSync(repoRoot, client, Number(projectId), {
@@ -95,16 +125,15 @@ export async function exportCommand(args: ParsedArgs = {}, repoRoot = process.cw
       },
     );
 
-    // eslint-disable-next-line no-console
-    console.log(pc.green(`Exported and wrote ${result.writtenFiles.length} files.`));
+    logHuman(pc.green(`Exported and wrote ${result.writtenFiles.length} files.`));
+    return { writtenFiles: result.writtenFiles };
   } catch (error) {
     if (error instanceof DeviceAuthorizationError) {
-      // eslint-disable-next-line no-console
-      console.error(pc.red('Authentication failed. Please run authentication again and retry.'));
-      return;
+      logError(pc.red('Authentication failed. Please run authentication again and retry.'));
+      process.exit(EXIT_AUTH_FAILURE);
     }
-    // eslint-disable-next-line no-console
-    console.error(pc.red(`Export failed: ${toErrorMessage(error)}`));
+    logError(pc.red(`Export failed: ${toErrorMessage(error)}`));
+    throw error;
   }
 }
 

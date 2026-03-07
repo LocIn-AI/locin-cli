@@ -5,6 +5,7 @@ import AdmZip from 'adm-zip';
 import { DEFAULT_LOCALE_OUTPUT } from '../../config/paths';
 import { readCliConfig } from '../fs/config';
 import { writeTextFile, fileExists } from '../fs/workspace';
+import { logHuman } from '../../cli/output';
 
 type Project = {
   id: number;
@@ -72,8 +73,7 @@ export async function uploadProjectStringsFromFiles(
     if (!exists) continue;
     const fileName = path.basename(rel);
 
-    // eslint-disable-next-line no-console
-    console.log(pc.dim(`Uploading ${rel} ...`));
+    logHuman(pc.dim(`Uploading ${rel} ...`));
 
     const fs = await import('node:fs');
     const FormData = (await import('form-data')).default;
@@ -92,8 +92,7 @@ export async function uploadProjectStringsFromFiles(
       maxContentLength: Infinity,
     });
 
-    // eslint-disable-next-line no-console
-    console.log(pc.green(`Uploaded ${rel}`));
+    logHuman(pc.green(`Uploaded ${rel}`));
 
     uploaded += 1;
   }
@@ -141,7 +140,7 @@ export async function exportProjectAndSync(
       const [lang, ...rest] = parts;
       const fname = rest.join('/') || 'translation.json';
       const partsDefault = defaultOut.split('/');
-      const langIndex = partsDefault.findIndex((p) => p.length === 2 || p === 'en');
+      const langIndex = partsDefault.findIndex((p: string) => p.length === 2 || p === 'en');
       if (langIndex >= 0) {
         partsDefault[langIndex] = lang;
         partsDefault[partsDefault.length - 1] = fname;

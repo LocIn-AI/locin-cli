@@ -26,20 +26,58 @@ Commands:
   translate      Start translation batch for a project
   export         Export files from API and sync locale files
 
-Flags:
+Global Flags:
   --interactive, -i     Force interactive command picker
+  --json                Output structured JSON to stdout (human text to stderr)
+  --ci                  CI mode: implies --json, disables prompts, fails on missing args
+  --token <token>       Auth token (JWT or API key starting with lk_)
+  --api-base-url <url>  Override API base URL
+
+Authentication:
+  --token <token>       Pass a JWT or API key directly
+  LOCIN_API_KEY         Env var: API key (lk_...) for headless/CI auth
+  LOCIN_API_BASE_URL    Env var: override API base URL
+
+Project Selection (resolution: flag → config → env var → interactive):
+  --project-id <id>     Target project ID
+  LOCIN_PROJECT_ID      Env var: default project ID
+
+Translate / Export Flags:
+  --languages <codes>   Comma-separated target languages (e.g. en,fr,de)
+  --files <names>       Comma-separated file names to scope operation
+  LOCIN_LANGUAGES       Env var: default target languages
+
+Translate-specific:
+  --wait, -w            Poll until translation job completes
+  --timeout <seconds>   Max wait time (used with --wait, 0=unlimited)
+
+Upload Flags:
+  --source <lang>       Source language code (default: en)
+  LOCIN_SOURCE_LANGUAGE Env var: default source language
+
+Other Flags:
   --yes, -y             Auto-confirm setup in flow mode
+  --upload              Auto-upload in flow mode (skip prompt)
   --reset               Used with init (reset existing config to defaults)
   --fix                 Used with analyze (autofix safe findings)
   --out <path>          Used with extract (custom output path)
-  --api-base-url <url>  Used with auth/upload/translate/export
-  --token <token>       Used with auth/upload/translate/export
   --name <name>         Used with project create
   --project <ref>       Used with project switch/info/delete
   --locale <code>       Used with export (single locale)
   --map                 Used with extract (force key-map usage)
 
+Exit Codes:
+  0  Success
+  1  General error
+  2  Authentication failure
+  3  Validation / missing required argument
+
+CI/CD Example:
+  LOCIN_API_KEY=lk_xxx locin-cli translate --project-id 42 --languages en,fr --ci --wait
+
 Notes:
   - Commands run against the nearest parent folder containing package.json.
+  - In non-TTY environments, interactive prompts are automatically skipped.
+  - Use --ci for scripted pipelines to get JSON output and strict validation.
 `);
 }

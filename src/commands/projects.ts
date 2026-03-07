@@ -12,6 +12,8 @@ import {
 import { withAuthenticatedApiClient } from '../services/api/session';
 import { readCliConfig, writeCliConfig } from '../services/fs/config';
 import { toErrorMessage } from '../utils/errors';
+import { isJsonMode, logHuman, logError } from '../cli/output';
+import { EXIT_AUTH_FAILURE } from '../cli/exitCodes';
 
 type ProjectSummary = {
   id: number;
@@ -309,24 +311,20 @@ async function runInteractiveProjectMenu(
 
 function printProjects(projects: ProjectSummary[], activeProjectId?: number) {
   if (projects.length === 0) {
-    // eslint-disable-next-line no-console
-    console.log(pc.yellow('No projects available. Create one with: locin-cli project create <name>'));
+    logHuman(pc.yellow('No projects available. Create one with: locin-cli project create <name>'));
     return;
   }
 
-  // eslint-disable-next-line no-console
-  console.log(pc.green(`Projects (${projects.length}):`));
+  logHuman(pc.green(`Projects (${projects.length}):`));
   for (const project of projects) {
     const marker = project.id === activeProjectId ? pc.cyan('*') : ' ';
     const strings = project._count?.strings ?? 0;
     const access = project.accessScope ?? (project.canEdit === false ? 'view' : 'edit');
-    // eslint-disable-next-line no-console
-    console.log(`${marker} ${project.name} (id: ${project.id}, strings: ${strings}, access: ${access})`);
+    logHuman(`${marker} ${project.name} (id: ${project.id}, strings: ${strings}, access: ${access})`);
   }
 
   if (activeProjectId) {
-    // eslint-disable-next-line no-console
-    console.log(pc.dim(`* active project id from config: ${activeProjectId}`));
+    logHuman(pc.dim(`* active project id from config: ${activeProjectId}`));
   }
 }
 
@@ -347,22 +345,20 @@ export async function projectsCommand(args: ParsedArgs = {}, repoRoot = process.
   const hasSubcommand = hasExplicitSubcommand(args);
   const baseUrl = typeof args['api-base-url'] === 'string' ? String(args['api-base-url']) : undefined;
   const token = typeof args.token === 'string' ? String(args.token) : undefined;
+  const isTTY = process.stdin.isTTY && !isJsonMode();
 
   try {
     await withAuthenticatedApiClient(
       {
         baseUrl,
         token,
-        interactive: process.stdin.isTTY,
-        onInfo: (message) => {
-          // eslint-disable-next-line no-console
-          console.log(pc.dim(message));
-        },
+        interactive: isTTY,
+        onInfo: (message) => logHuman(pc.dim(message)),
       },
       async (client) => {
         const cfg = await readCliConfig(repoRoot);
 
-        if (!hasSubcommand && process.stdin.isTTY) {
+        if (!hasSubcommand && isTTY) {
           await runInteractiveProjectMenu(repoRoot, cfg, {
             list: async () => fetchProjects(client),
             deleteById: async (projectId) => {
@@ -544,20 +540,17 @@ export async function projectsCommand(args: ParsedArgs = {}, repoRoot = process.
     );
   } catch (error) {
     if (error instanceof DeviceAuthorizationError) {
-      // eslint-disable-next-line no-console
-      console.error(pc.red('Authentication failed. Please run authentication again and retry.'));
-      return;
+      logError(pc.red('Authentication failed. Please run authentication again and retry.'));
+      process.exit(EXIT_AUTH_FAILURE);
     }
 
     const status = getStatusCode(error);
     if (status === 400) {
-      // eslint-disable-next-line no-console
-      console.error(pc.red(`Project command failed: ${getApiErrorMessage(error)}`));
+      logError(pc.red(`Project command failed: ${getApiErrorMessage(error)}`));
       return;
     }
 
-    // eslint-disable-next-line no-console
-    console.error(pc.red(`Project command failed: ${toErrorMessage(error)}`));
+    logError(pc.red(`Project command failed: ${toErrorMessage(error)}`));
   }
 }
 

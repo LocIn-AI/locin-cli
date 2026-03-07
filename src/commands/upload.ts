@@ -9,6 +9,25 @@ import { uploadProjectStringsFromFiles } from '../services/api/projects';
 import { isCancel, cancel, text } from '@clack/prompts';
 import { readCliConfig, writeCliConfig } from '../services/fs/config';
 import { DEFAULT_SOURCE_LANGUAGE } from '../config/paths';
+import { isJsonMode, logHuman, logError } from '../cli/output';
+import { EXIT_AUTH_FAILURE, EXIT_VALIDATION } from '../cli/exitCodes';
+
+function getStringArg(args: ParsedArgs, ...names: string[]): string | undefined {
+  for (const name of names) {
+    const val = args[name];
+    if (typeof val === 'string' && val.trim()) return val.trim();
+  }
+  return undefined;
+}
+
+function getNumberArg(args: ParsedArgs, ...names: string[]): number | undefined {
+  for (const name of names) {
+    const val = args[name];
+    if (typeof val === 'number' && Number.isFinite(val)) return val;
+    if (typeof val === 'string' && /^\d+$/.test(val.trim())) return Number(val.trim());
+  }
+  return undefined;
+}
 
 export async function uploadCommand(args: ParsedArgs = {}, repoRoot = process.cwd()) {
   const root = path.resolve(repoRoot);
@@ -17,33 +36,34 @@ export async function uploadCommand(args: ParsedArgs = {}, repoRoot = process.cw
     const localeFiles = detection.foundLocaleFiles;
 
     if (localeFiles.length === 0) {
-      // eslint-disable-next-line no-console
-      console.log(pc.yellow('No translation files found to upload. Run extract first.'));
-      return;
+      logHuman(pc.yellow('No translation files found to upload. Run extract first.'));
+      return { uploadedFiles: 0 };
     }
 
-    // eslint-disable-next-line no-console
-    console.log(pc.green(`Detected ${localeFiles.length} translation files.`));
+    logHuman(pc.green(`Detected ${localeFiles.length} translation files.`));
 
-    const baseUrl = typeof args['api-base-url'] === 'string' ? String(args['api-base-url']) : undefined;
-    const token = typeof args.token === 'string' ? String(args.token) : undefined;
+    const baseUrl = getStringArg(args, 'api-base-url');
+    const token = getStringArg(args, 'token');
+    const isTTY = process.stdin.isTTY && !isJsonMode();
     const cfg = await readCliConfig(root);
-    let sourceLanguage = typeof args.source === 'string' ? String(args.source).trim() : '';
+
+    let sourceLanguage = getStringArg(args, 'source', 'source-language') ?? '';
     if (!sourceLanguage) {
       sourceLanguage = String(cfg.sourceLanguage || '').trim();
     }
+    if (!sourceLanguage) {
+      const envSource = (process.env.LOCIN_SOURCE_LANGUAGE ?? '').trim();
+      if (envSource) sourceLanguage = envSource;
+    }
 
     if (!sourceLanguage) {
-      if (process.stdin.isTTY) {
+      if (isTTY) {
         const input = await text({
           message: 'Source language',
           placeholder: DEFAULT_SOURCE_LANGUAGE,
           defaultValue: String(cfg.sourceLanguage || DEFAULT_SOURCE_LANGUAGE),
         });
-        if (isCancel(input)) {
-          cancel('Operation cancelled.');
-          process.exit(0);
-        }
+        if (isCancel(input)) { cancel('Operation cancelled.'); process.exit(0); }
         sourceLanguage = String(input ?? DEFAULT_SOURCE_LANGUAGE).trim() || DEFAULT_SOURCE_LANGUAGE;
       } else {
         sourceLanguage = DEFAULT_SOURCE_LANGUAGE;
@@ -59,32 +79,31 @@ export async function uploadCommand(args: ParsedArgs = {}, repoRoot = process.cw
       {
         baseUrl,
         token,
-        interactive: process.stdin.isTTY,
-        onInfo: (message) => {
-          // eslint-disable-next-line no-console
-          console.log(pc.dim(message));
-        },
+        interactive: isTTY,
+        onInfo: (message) => logHuman(pc.dim(message)),
       },
       async (client) => {
-        let projectId = cfg.projectId ?? undefined;
+        const projectId = getNumberArg(args, 'project-id', 'project')
+          ?? cfg.projectId
+          ?? (process.env.LOCIN_PROJECT_ID ? Number(process.env.LOCIN_PROJECT_ID) : undefined);
 
         if (!projectId) {
-          throw new Error('No active project selected. Use: locin-cli project switch <id|name>');
+          logError(pc.red('No project specified. Use --project-id <id> or set LOCIN_PROJECT_ID.'));
+          process.exit(EXIT_VALIDATION);
         }
 
         return uploadProjectStringsFromFiles(root, client, Number(projectId), localeFiles, sourceLanguage);
       },
     );
 
-    // eslint-disable-next-line no-console
-    console.log(pc.green(`Uploaded ${result.uploadedFiles} files.`));
+    logHuman(pc.green(`Uploaded ${result.uploadedFiles} files.`));
+    return result;
   } catch (error) {
     if (error instanceof DeviceAuthorizationError) {
-      // eslint-disable-next-line no-console
-      console.error(pc.red('Authentication failed. Please run authentication again and retry.'));
-      return;
+      logError(pc.red('Authentication failed. Please run authentication again and retry.'));
+      process.exit(EXIT_AUTH_FAILURE);
     }
-    // eslint-disable-next-line no-console
-    console.error(pc.red(`Upload failed: ${toErrorMessage(error)}`));
+    logError(pc.red(`Upload failed: ${toErrorMessage(error)}`));
+    throw error;
   }
 }

@@ -72,6 +72,82 @@ export class DeviceAuthorizationError extends Error {
   }
 }
 
+type JsonRecord = Record<string, unknown>;
+
+function isRecord(value: unknown): value is JsonRecord {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+function getStringField(record: JsonRecord, keys: string[]): string {
+  for (const key of keys) {
+    const value = record[key];
+    if (typeof value === 'string' && value.trim().length > 0) {
+      return value.trim();
+    }
+  }
+  return '';
+}
+
+function getNumberField(record: JsonRecord, keys: string[]): number | undefined {
+  for (const key of keys) {
+    const value = record[key];
+    if (typeof value === 'number' && Number.isFinite(value)) {
+      return value;
+    }
+    if (typeof value === 'string' && /^\d+$/.test(value.trim())) {
+      return Number(value.trim());
+    }
+  }
+  return undefined;
+}
+
+function extractDeviceStartPayload(raw: unknown): JsonRecord {
+  if (!isRecord(raw)) {
+    throw new DeviceAuthorizationError('invalid_start_response', 'start endpoint returned non-object payload');
+  }
+
+  const candidates: JsonRecord[] = [raw];
+  if (isRecord(raw.data)) candidates.push(raw.data);
+  if (isRecord(raw.result)) candidates.push(raw.result);
+  if (isRecord(raw.payload)) candidates.push(raw.payload);
+
+  for (const candidate of candidates) {
+    const deviceCode = getStringField(candidate, ['device_code', 'deviceCode']);
+    if (deviceCode) {
+      return candidate;
+    }
+  }
+
+  return raw;
+}
+
+function normalizeDeviceStartResponse(raw: unknown): DeviceStartResponse {
+  const payload = extractDeviceStartPayload(raw);
+  const deviceCode = getStringField(payload, ['device_code', 'deviceCode']);
+  const userCode = getStringField(payload, ['user_code', 'userCode']);
+  const verificationUri = getStringField(payload, ['verification_uri', 'verification_url', 'verificationUri', 'verificationUrl']);
+  const verificationUriComplete = getStringField(payload, [
+    'verification_uri_complete',
+    'verification_url_complete',
+    'verificationUriComplete',
+    'verificationUrlComplete',
+  ]);
+
+  if (!deviceCode) {
+    throw new DeviceAuthorizationError('missing_device_code', 'start endpoint returned no device_code');
+  }
+
+  return {
+    ...payload,
+    device_code: deviceCode,
+    user_code: userCode,
+    verification_uri: verificationUri,
+    verification_uri_complete: verificationUriComplete,
+    expires_in: getNumberField(payload, ['expires_in', 'expiresIn']) ?? 0,
+    interval: getNumberField(payload, ['interval', 'poll_interval', 'pollInterval']) ?? 0,
+  };
+}
+
 function wait(ms: number) {
   return new Promise((resolve) => {
     setTimeout(resolve, ms);
@@ -135,8 +211,8 @@ export async function clearCliAuthSession(cachePath = getDefaultCliAuthCachePath
 }
 
 export async function startDeviceAuthorization(client: AxiosInstance): Promise<DeviceStartResponse> {
-  const response = await client.post<DeviceStartResponse>(DEVICE_START_ENDPOINT, {});
-  return response.data;
+  const response = await client.post<unknown>(DEVICE_START_ENDPOINT, {});
+  return normalizeDeviceStartResponse(response.data);
 }
 
 export async function authorizeDeviceCode(
@@ -291,9 +367,6 @@ export async function runDeviceAuthorizationFlow(
   options: RunDeviceFlowOptions = {},
 ): Promise<CliAuthSession> {
   const started = await startDeviceAuthorization(client);
-  if (!started.device_code) {
-    throw new DeviceAuthorizationError('missing_device_code', 'start endpoint returned no device_code');
-  }
 
   const verificationUrl =
     typeof started.verification_uri_complete === 'string' && started.verification_uri_complete
@@ -302,20 +375,32 @@ export async function runDeviceAuthorizationFlow(
         ? started.verification_uri
         : '';
 
-  if (verificationUrl) {
-    options.onVerificationUrl?.(verificationUrl);
-    if (options.openBrowser !== false) {
-      const openResult = await openVerificationUrl(verificationUrl);
-      if (openResult.opened) {
-        options.onInfo?.('Browser launch requested.');
-      } else {
-        options.onInfo?.('Could not open a browser automatically. Continue by opening the URL manually.');
-        if (openResult.errorMessage) {
-          options.onInfo?.(`Browser launch details: ${openResult.errorMessage}`);
-        }
+  if (!verificationUrl) {
+    const availableKeys = Object.keys(started).join(', ');
+    throw new DeviceAuthorizationError(
+      'missing_verification_url',
+      `start endpoint returned no verification URL (keys: ${availableKeys || 'none'})`,
+    );
+  }
+
+  options.onVerificationUrl?.(verificationUrl);
+  if (started.user_code) {
+    options.onInfo?.(`User code: ${started.user_code}`);
+  }
+
+  if (options.openBrowser !== false) {
+    const openResult = await openVerificationUrl(verificationUrl);
+    if (openResult.opened) {
+      options.onInfo?.('Browser launch requested.');
+    } else {
+      options.onInfo?.('Could not open a browser automatically. Continue by opening the URL manually.');
+      if (openResult.errorMessage) {
+        options.onInfo?.(`Browser launch details: ${openResult.errorMessage}`);
       }
     }
   }
+
+  options.onInfo?.('Waiting for authorization confirmation...');
 
   const approved = await pollForDeviceToken(client, String(started.device_code), {
     intervalMs: options.pollIntervalMs ?? (typeof started.interval === 'number' ? started.interval * 1000 : undefined),

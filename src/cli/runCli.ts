@@ -87,14 +87,19 @@ export async function runCli(argv = process.argv.slice(2)) {
     return routeCommand(command, commandArgs, repoRoot, workspaceRoot);
   };
 
+  const isCommandSuccess = (result: unknown) => result !== false;
+
   try {
     if (!interactiveMode) {
       const command = hasCommand ? String(args._?.[0]) : '';
       const result = await execute(command, args);
+      const ok = isCommandSuccess(result);
       if (json) {
-        outputJson({ ok: true, command, data: result ?? null } satisfies CliResult);
+        outputJson(ok
+          ? ({ ok: true, command, data: result ?? null } satisfies CliResult)
+          : ({ ok: false, command, error: 'Command failed' } satisfies CliResult));
       }
-      process.exit(EXIT_SUCCESS);
+      process.exit(ok ? EXIT_SUCCESS : EXIT_ERROR);
       return;
     }
 
@@ -102,12 +107,13 @@ export async function runCli(argv = process.argv.slice(2)) {
       const iterationArgs = { ...args, _: [] as Array<string | number> };
       const selected = await chooseCommandInteractively(iterationArgs);
       const result = await execute(selected.command, iterationArgs);
+      const ok = isCommandSuccess(result);
 
       if (selected.command === 'auth' && result === true) {
         continue;
       }
 
-      process.exit(EXIT_SUCCESS);
+      process.exit(ok ? EXIT_SUCCESS : EXIT_ERROR);
       return;
     }
   } catch (error) {

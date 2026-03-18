@@ -1,7 +1,7 @@
 import { ESLint } from 'eslint';
 import * as path from 'node:path';
 import * as fs from 'node:fs';
-import tsParser from '@typescript-eslint/parser';
+import * as tsParser from '@typescript-eslint/parser';
 import i18nextPlugin from 'eslint-plugin-i18next';
 import { noRawStringsRule } from '../../reports/noRawStrings';
 
@@ -14,8 +14,11 @@ export type RawStringIssue = {
 
 export type RawStringScanResult = {
   filesScanned: number;
+  initialIssueCount: number;
   issueCount: number;
   fixedCount: number;
+  initialFilesWithIssues: number;
+  finalFilesWithIssues: number;
   issues: RawStringIssue[];
   keyMapPath?: string;
 };
@@ -116,12 +119,16 @@ export async function scanRawStringsWithEslint(
       initialIssues.push(toIssue(result, message));
     }
   }
+  const initialFilesWithIssues = new Set(initialIssues.map((issue) => issue.filePath)).size;
 
   if (!fix || initialIssues.length === 0) {
     return {
       filesScanned: initialResults.length,
+      initialIssueCount: initialIssues.length,
       issueCount: initialIssues.length,
       fixedCount: 0,
+      initialFilesWithIssues,
+      finalFilesWithIssues: initialFilesWithIssues,
       issues: initialIssues,
     };
   }
@@ -130,8 +137,11 @@ export async function scanRawStringsWithEslint(
   if (filesWithIssues.length === 0) {
     return {
       filesScanned: initialResults.length,
+      initialIssueCount: initialIssues.length,
       issueCount: initialIssues.length,
       fixedCount: 0,
+      initialFilesWithIssues,
+      finalFilesWithIssues: initialFilesWithIssues,
       issues: initialIssues,
     };
   }
@@ -150,12 +160,16 @@ export async function scanRawStringsWithEslint(
   }
 
   const fixedCount = Math.max(0, initialIssues.length - finalIssues.length);
+  const finalFilesWithIssues = new Set(finalIssues.map((issue) => issue.filePath)).size;
 
   const keyMapPath = path.resolve(repoRoot, '.locin', 'key-map.json');
   return {
     filesScanned: initialResults.length,
+    initialIssueCount: initialIssues.length,
     issueCount: finalIssues.length,
     fixedCount,
+    initialFilesWithIssues,
+    finalFilesWithIssues,
     issues: finalIssues,
     keyMapPath: fs.existsSync(keyMapPath) ? keyMapPath : undefined,
   };

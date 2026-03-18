@@ -155,7 +155,7 @@ export async function translateCommand(args: ParsedArgs = {}, repoRoot = process
     );
   } catch (error) {
     if (error instanceof DeviceAuthorizationError) {
-      logError(pc.red('Authentication failed. Run: locin-cli auth login'));
+      logError(pc.red('Authentication failed. Run: locin auth login'));
       process.exit(EXIT_AUTH_FAILURE);
     }
     logError(pc.red(`Translate failed: ${toErrorMessage(error)}`));

@@ -21,7 +21,7 @@ export async function extractCommand(args: ParsedArgs = {}, repoRoot = process.c
 
   if (!hasSomeI18nSignals) {
     logError(pc.red('No obvious i18next setup found; refusing to run i18next-parser extraction.'));
-    logError(pc.dim('Run: locin-cli analyze (readiness scan)'));
+    logError(pc.dim('Run: locin analyze (readiness scan)'));
     return;
   }
 
@@ -84,7 +84,9 @@ export async function extractCommand(args: ParsedArgs = {}, repoRoot = process.c
     });
     logHuman(pc.green('Extraction complete'));
     logHuman(`- scanned files: ${result.scannedFileCount}`);
-    logHuman(`- extracted keys: ${result.keyCount}`);
+    logHuman(`- detected keys in source: ${result.detectedKeyCount}`);
+    logHuman(`- total candidate keys (with key-map): ${result.totalCandidateKeyCount}`);
+    logHuman(`- newly added keys: ${result.keyCount}`);
     logHuman(`- key-map defaults applied: ${result.mapUsedCount}`);
     logHuman(`- output: ${result.outputPath}`);
     return result;

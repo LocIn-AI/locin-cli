@@ -117,7 +117,7 @@ function getApiErrorMessage(error: unknown): string {
 function validateProjectNameOrThrow(name: string) {
   const trimmed = String(name ?? '').trim();
   if (!trimmed) {
-    throw new Error('Project name is required. Usage: locin-cli project create <name>');
+    throw new Error('Project name is required. Usage: locin project create <name>');
   }
 
   if (trimmed.length < MIN_PROJECT_NAME_LENGTH) {
@@ -293,7 +293,7 @@ async function runInteractiveProjectMenu(
 ) {
   const projects = await hooks.list();
   if (projects.length === 0) {
-    logHuman(pc.yellow('No projects available. Create one with: locin-cli project create <name>'));
+    logHuman(pc.yellow('No projects available. Create one with: locin project create <name>'));
     return;
   }
 
@@ -305,7 +305,7 @@ async function runInteractiveProjectMenu(
 
 function printProjects(projects: ProjectSummary[], activeProjectId?: number) {
   if (projects.length === 0) {
-    logHuman(pc.yellow('No projects available. Create one with: locin-cli project create <name>'));
+    logHuman(pc.yellow('No projects available. Create one with: locin project create <name>'));
     return;
   }
 
@@ -325,11 +325,11 @@ function printProjects(projects: ProjectSummary[], activeProjectId?: number) {
 function printUsage() {
   logHuman(`
 ${pc.bold('Projects command usage')}
-  locin-cli project list
-  locin-cli project create <name> [--switch]
-  locin-cli project switch <id|name>
-  locin-cli project info [id|name]
-  locin-cli project delete <id|name> [--yes]
+  locin project list
+  locin project create <name> [--switch]
+  locin project switch <id|name>
+  locin project info [id|name]
+  locin project delete <id|name> [--yes]
 `);
 }
 
@@ -420,7 +420,7 @@ export async function projectsCommand(args: ParsedArgs = {}, repoRoot = process.
               throw new Error(`Project not found: ${reference}`);
             }
             if (!process.stdin.isTTY) {
-              throw new Error('Project id or name is required. Usage: locin-cli project switch <id|name>');
+              throw new Error('Project id or name is required. Usage: locin project switch <id|name>');
             }
             target = await promptProject(projects, 'Select a project to switch to');
           }
@@ -451,7 +451,7 @@ export async function projectsCommand(args: ParsedArgs = {}, repoRoot = process.
 
           if (!target) {
             if (!process.stdin.isTTY) {
-              throw new Error('No active project configured. Use: locin-cli project switch <id|name>');
+              throw new Error('No active project configured. Use: locin project switch <id|name>');
             }
             target = await promptProject(projects, 'Select a project to inspect');
           }
@@ -483,7 +483,7 @@ export async function projectsCommand(args: ParsedArgs = {}, repoRoot = process.
               throw new Error(`Project not found: ${reference}`);
             }
             if (!process.stdin.isTTY) {
-              throw new Error('Project id or name is required. Usage: locin-cli project delete <id|name>');
+              throw new Error('Project id or name is required. Usage: locin project delete <id|name>');
             }
             target = await promptProject(projects, 'Select a project to delete');
           }
@@ -522,7 +522,7 @@ export async function projectsCommand(args: ParsedArgs = {}, repoRoot = process.
     );
   } catch (error) {
     if (error instanceof DeviceAuthorizationError) {
-      logError(pc.red('Authentication failed. Run: locin-cli auth login'));
+      logError(pc.red('Authentication failed. Run: locin auth login'));
       process.exit(EXIT_AUTH_FAILURE);
     }
 

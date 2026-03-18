@@ -50,7 +50,7 @@ function fishCompletion(name: string): string {
 
 export async function completionCommand(args: Record<string, unknown> = {}) {
   const shell = typeof args.shell === 'string' ? args.shell : '';
-  const name = typeof args.name === 'string' ? args.name : 'locin-cli';
+  const name = typeof args.name === 'string' ? args.name : 'locin';
 
   switch (shell) {
     case 'bash':

@@ -30,7 +30,7 @@ export async function runCli(argv = process.argv.slice(2)) {
   if (args.version || args.V) {
     const pkg = await import('../../package.json');
     const version = (pkg as { version?: string }).version ?? 'unknown';
-    process.stdout.write(`locin-cli v${version}\n`);
+    process.stdout.write(`locin v${version}\n`);
     process.exit(EXIT_SUCCESS);
   }
 

@@ -16,6 +16,8 @@ type ExtractI18nextResourcesOptions = {
 type ExtractionResult = {
   outputPath: string;
   scannedFileCount: number;
+  detectedKeyCount: number;
+  totalCandidateKeyCount: number;
   keyCount: number;
   keys: string[];
   mapUsedCount: number;
@@ -35,10 +37,6 @@ function isInvalidExtractedKey(key: string) {
 }
 
 function setNestedValue(target: Record<string, unknown>, dottedKey: string, value: string) {
-  if (dottedKey.includes('|')) {
-    target[dottedKey] = value;
-    return;
-  }
   const parts = dottedKey.split('.').filter(Boolean);
   if (!parts.length) return;
 
@@ -57,9 +55,6 @@ function setNestedValue(target: Record<string, unknown>, dottedKey: string, valu
 }
 
 function hasNestedValue(target: Record<string, unknown>, dottedKey: string) {
-  if (dottedKey.includes('|')) {
-    return dottedKey in target;
-  }
   const parts = dottedKey.split('.').filter(Boolean);
   if (!parts.length) return false;
 
@@ -91,12 +86,6 @@ function pruneInvalidKeysInObject(value: unknown): unknown {
 
 
 function shortenedDefaultValue(key: string) {
-  if (key.includes('|')) {
-    const parts = key.split('|');
-    const contentPart = decodeURIComponent(String(parts[1] ?? '').trim());
-    if (contentPart) return contentPart.slice(0, 8);
-  }
-
   const lastSegment = (key.split('.').filter(Boolean).pop() ?? key)
     .replace(/[_-]+/g, ' ')
     .trim();
@@ -143,12 +132,14 @@ export async function extractI18nextResources(
   });
 
   const keySet = new Set<string>();
+  const sourceDetectedKeySet = new Set<string>();
   const mapDefaults = new Map<string, string>();
 
   for (const sourceFile of sourceFiles) {
     const content = await readTextFile(sourceFile);
     for (const key of extractKeysFromText(content)) {
       keySet.add(key);
+      sourceDetectedKeySet.add(key);
     }
   }
 
@@ -212,6 +203,8 @@ export async function extractI18nextResources(
   return {
     outputPath: outputAbsolutePath,
     scannedFileCount: sourceFiles.length,
+    detectedKeyCount: sourceDetectedKeySet.size,
+    totalCandidateKeyCount: orderedKeys.length,
     keyCount: addedCount,
     keys: addedKeys,
     mapUsedCount,

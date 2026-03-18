@@ -1,5 +1,5 @@
 {
-  "name": "locin-cli",
+  "name": "locin",
   "version": "1.0.0",
   "description": "",
   "license": "ISC",
@@ -7,7 +7,7 @@
   "type": "commonjs",
   "main": "dist/index.js",
   "bin": {
-    "locin-cli": "dist/index.js"
+    "locin": "dist/index.js"
   },
   "scripts": {
     "build": "tsup && node scripts/fixShebang.mjs",

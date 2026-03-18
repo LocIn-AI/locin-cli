@@ -1,7 +1,7 @@
 import type { Rule } from 'eslint';
 import * as path from 'node:path';
 import * as fs from 'node:fs';
-import { createHash } from 'node:crypto';
+
 
 export const noRawStringsRule: Rule.RuleModule = {
   meta: {
@@ -72,6 +72,65 @@ export const noRawStringsRule: Rule.RuleModule = {
       return cleaned.split(/\s+/)[0].slice(0, 10).toLowerCase();
     }
 
+    const seenKeys = new Set<string>();
+
+    function deriveComponentName(filePath: string): string {
+      let rel = filePath.replace(/\\/g, '/');
+      // Strip everything up to and including src/
+      const srcIdx = rel.lastIndexOf('/src/');
+      if (srcIdx >= 0) rel = rel.slice(srcIdx + 5);
+      // Remove common prefixes
+      rel = rel.replace(/^(components|pages|views|screens)\//, '');
+      // Remove file extension
+      rel = rel.replace(/\.(page|component)?\.(tsx?|jsx?)$/, '').replace(/\.(tsx?|jsx?)$/, '');
+      // Split into parts
+      const parts = rel.split('/').filter(Boolean);
+      if (!parts.length) return 'app';
+      // If last part is generic, use parent folder
+      const generic = new Set(['index', 'route', 'page', 'layout', 'component']);
+      let lastPart = parts[parts.length - 1];
+      if (generic.has(lastPart.toLowerCase()) && parts.length > 1) {
+        parts.pop();
+        lastPart = parts[parts.length - 1];
+      }
+      // Use the last meaningful part, camelCased
+      const name = lastPart
+        .replace(/[-_]+(.)/g, (_, c) => c.toUpperCase())
+        .replace(/^./, (c) => c.toLowerCase());
+      return name;
+    }
+
+    function deriveTextSlug(text: string): string {
+      let cleaned = text.trim().replace(/^[^\p{L}\p{N}]+/u, '').trim();
+      if (!cleaned) cleaned = 'text';
+      const words = cleaned
+        .split(/[^\p{L}\p{N}]+/u)
+        .filter((w) => w.length > 0)
+        .slice(0, 4);
+      if (!words.length) return 'text';
+      const camel = words
+        .map((w, i) =>
+          i === 0
+            ? w.toLowerCase()
+            : w.charAt(0).toUpperCase() + w.slice(1).toLowerCase(),
+        )
+        .join('');
+      return camel.slice(0, 30) || 'text';
+    }
+
+    function generateSemanticKey(filePath: string, text: string): string {
+      const component = deriveComponentName(filePath);
+      const slug = deriveTextSlug(text);
+      let key = `${component}.${slug}`;
+      if (seenKeys.has(key)) {
+        let counter = 2;
+        while (seenKeys.has(`${key}${counter}`)) counter++;
+        key = `${key}${counter}`;
+      }
+      seenKeys.add(key);
+      return key;
+    }
+
     function getNodeTextToken(node: any) {
       if (node?.type === 'JSXText') {
         return toFirstToken(String(node.value ?? ''));
@@ -106,21 +165,16 @@ export const noRawStringsRule: Rule.RuleModule = {
     }
 
     function issueKeysFromNode(node: any) {
-      const fileNameOnly = path.basename(filename).toLowerCase();
-      const nodeType = String(node?.type ?? 'Unknown');
+      const fullText = getNodeTextFull(node);
       const token = getNodeTextToken(node);
-      if (!token) return [];
-      const encodedToken = encodeURIComponent(token);
-      const keys = [
-        `${fileNameOnly}|${encodedToken}|${nodeType}`,
-        `${fileNameOnly}|${encodedToken}|Unknown`,
-      ];
+      const text = fullText || token || '';
+      if (!text) return [];
       try {
-        const fullText = getNodeTextFull(node);
-        const newKey = generateOriginalKey(filename, node, fullText || token || '');
-        keys.push(newKey);
-      } catch (e) {}
-      return keys;
+        const key = generateSemanticKey(filename, text);
+        return [key];
+      } catch (e) {
+        return [];
+      }
     }
 
     function hasTUsageInFile() {
@@ -148,30 +202,8 @@ export const noRawStringsRule: Rule.RuleModule = {
       return hasTUsageInFile() ? `t('${escaped}')` : `i18next.t('${escaped}')`;
     }
 
-    function toContentPart(text: string) {
-      const firstWord = String(text)
-        .trim()
-        .split(/\s+/)
-        .filter(Boolean)[0];
-      if (!firstWord) return 'text';
-      return encodeURIComponent(firstWord.toLowerCase().slice(0, 8));
-    }
-
-    function generateOriginalKey(file: string, node: any, text: string) {
-      try {
-        const fileOnly = path.basename(file).toLowerCase();
-        const fullPath = path.resolve(file).replace(/\\/g, '/').toLowerCase();
-        const componentType = String(node?.type ?? 'Unknown');
-        const contentPart = toContentPart(text);
-        const hash = createHash('sha1')
-          .update(`${fullPath}|${componentType}|${String(text)}`)
-          .digest('hex')
-          .slice(0, 12);
-        return `${fileOnly}|${contentPart}|${hash}`;
-      } catch (e) {
-        const token = encodeURIComponent(String(text).slice(0, 20));
-        return `${path.basename(file).toLowerCase()}|${token}|fallback`;
-      }
+    function generateOriginalKey(_file: string, _node: any, text: string) {
+      return generateSemanticKey(filename, text);
     }
 
     function writeKeyMapIfNeeded() {

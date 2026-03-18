@@ -35,10 +35,13 @@ export async function analyzeCommand(args: ParsedArgs = {}, repoRoot = process.c
 
     logHuman(pc.bold('\nRaw string scan'));
     logHuman(`- files scanned: ${scan.filesScanned}`);
-    logHuman(`- potential untranslated strings: ${scan.issueCount}`);
-
     if (shouldFix) {
+      logHuman(`- potential untranslated strings (before fix): ${scan.initialIssueCount}`);
+      logHuman(`- remaining after autofix: ${scan.issueCount}`);
+      logHuman(`- files with findings (before/after): ${scan.initialFilesWithIssues}/${scan.finalFilesWithIssues}`);
       logHuman(`- fix mode: enabled (auto-fixed occurrences: ${scan.fixedCount})`);
+    } else {
+      logHuman(`- potential untranslated strings: ${scan.issueCount}`);
     }
 
     if (!hasSomeI18nSignals) {

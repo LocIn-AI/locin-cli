@@ -7,12 +7,12 @@ export async function helpCommand(errorMessage?: string) {
   }
 
   logHuman(`
-${pc.bold('locin-cli')}
+${pc.bold('locin')}
 ${pc.dim('Interactive i18n workflow for scanning, extracting, translating, and syncing files')}
 
 Usage:
-  locin-cli <command> [options]
-  locin-cli                 ${pc.dim('(opens interactive command picker)')}
+  locin <command> [options]
+  locin                 ${pc.dim('(opens interactive command picker)')}
 
 Commands:
   help           Show this help
@@ -45,7 +45,7 @@ Project Selection (resolution: flag → config → env var → interactive):
   LOCIN_PROJECT_ID      Env var: default project ID
 
 Flow Command (full pipeline):
-  locin-cli flow --full --project-id 42 --languages en,fr --yes
+  locin flow --full --project-id 42 --languages en,fr --yes
   --full, --all         Run entire pipeline: scan → setup → extract → upload → translate → export
   --upload              Include upload step (without --full)
   --translate           Include translate step (without --full)
@@ -83,10 +83,10 @@ Exit Codes:
 
 CI/CD Examples:
   # Translate specific languages
-  LOCIN_API_KEY=lk_xxx locin-cli translate --project-id 42 --languages en,fr --ci --wait
+  LOCIN_API_KEY=lk_xxx locin translate --project-id 42 --languages en,fr --ci --wait
 
   # Full pipeline in one command
-  LOCIN_API_KEY=lk_xxx locin-cli flow --full --project-id 42 --languages en,fr --yes --ci
+  LOCIN_API_KEY=lk_xxx locin flow --full --project-id 42 --languages en,fr --yes --ci
 
 Notes:
   - Commands run against the nearest parent folder containing package.json.

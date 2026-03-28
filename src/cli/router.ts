@@ -11,6 +11,7 @@ import { flowCommand } from '../commands/flow';
 import { projectsCommand } from '../commands/projects';
 import { authCommand } from '../commands/auth';
 import { completionCommand } from '../commands/completion';
+import { validateCommand } from '../commands/validate';
 
 export async function routeCommand(
   command: string,
@@ -57,6 +58,9 @@ export async function routeCommand(
     case 'project':
     case 'projects':
       return projectsCommand(args, repoRoot);
+
+    case 'validate':
+      return validateCommand(args, repoRoot);
 
     case 'completion':
     case 'completions':

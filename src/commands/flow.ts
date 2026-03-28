@@ -9,6 +9,7 @@ import { toErrorMessage } from '../utils/errors';
 import { uploadCommand } from './upload';
 import { translateCommand } from './translate';
 import { exportCommand } from './export';
+import { validateCommand } from './validate';
 import { isJsonMode, logHuman, logError } from '../cli/output';
 
 function hasFlag(args: ParsedArgs, ...names: string[]) {
@@ -138,6 +139,23 @@ export async function flowCommand(args: ParsedArgs = {}, repoRoot = process.cwd(
   if (wantsExport) {
     await step('export', async () => {
       await exportCommand(args, repoRoot);
+    });
+  }
+
+  // Run validation after export to catch broken translations before they ship
+  const exportOk = steps.some((s) => s.label === 'export' && s.ok);
+  const shouldValidate = fullPipeline || hasFlag(args, 'validate');
+  const wantsValidate = shouldValidate || (isTTY && exportOk && await askConfirm('Validate translations before shipping?'));
+
+  if (wantsValidate) {
+    await step('validate', async () => {
+      await validateCommand(args, repoRoot);
+      // Check if validate set a failure exit code
+      if (process.exitCode && process.exitCode !== 0) {
+        const code = process.exitCode;
+        process.exitCode = 0; // Reset so flow can report properly
+        throw new Error(`Validation failed (exit code ${code})`);
+      }
     });
   }
 

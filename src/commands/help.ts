@@ -26,6 +26,7 @@ Commands:
   upload         Upload files to API
   translate      Start translation batch for a project
   export         Export files from API and sync locale files
+  validate       Validate translations (coverage, placeholders, HTML, length)
 
 Global Flags:
   --version, -V         Show CLI version
@@ -46,10 +47,11 @@ Project Selection (resolution: flag → config → env var → interactive):
 
 Flow Command (full pipeline):
   locin flow --full --project-id 42 --languages en,fr --yes
-  --full, --all         Run entire pipeline: scan → setup → extract → upload → translate → export
+  --full, --all         Run entire pipeline: scan → setup → extract → upload → translate → export → validate
   --upload              Include upload step (without --full)
   --translate           Include translate step (without --full)
   --export              Include export step (without --full)
+  --validate            Include validate step (without --full)
   --yes, -y             Auto-confirm setup prompts
   --wait, -w            Wait for translation to complete (auto-enabled with --full)
 
@@ -65,6 +67,10 @@ Translate-specific:
 Upload Flags:
   --source <lang>       Source language code (default: en)
   LOCIN_SOURCE_LANGUAGE Env var: default source language
+
+Validate Flags:
+  --min-coverage <n>    Minimum coverage % to pass (default: 100)
+  --languages <codes>   Languages to validate (default: from config or auto-detect)
 
 Other Flags:
   --reset               Used with init (reset existing config to defaults)
@@ -87,6 +93,9 @@ CI/CD Examples:
 
   # Full pipeline in one command
   LOCIN_API_KEY=lk_xxx locin flow --full --project-id 42 --languages en,fr --yes --ci
+
+  # Validate before deploy (fails CI if translations are incomplete)
+  locin validate --languages tr,de,fr --min-coverage 95 --ci
 
 Notes:
   - Commands run against the nearest parent folder containing package.json.

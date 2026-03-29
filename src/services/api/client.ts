@@ -1,6 +1,6 @@
 import axios from 'axios';
 
-export const DEFAULT_API_BASE_URL = '';
+export const DEFAULT_API_BASE_URL = 'http://localhost:5000';
 const DEFAULT_API_TIMEOUT_MS = 20_000;
 
 function resolveApiTimeoutMs() {

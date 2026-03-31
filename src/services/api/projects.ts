@@ -140,7 +140,7 @@ export async function exportProjectAndSync(
       const [lang, ...rest] = parts;
       const fname = rest.join('/') || 'translation.json';
       const partsDefault = defaultOut.split('/');
-      const langIndex = partsDefault.findIndex((p) => p.length === 2 || p === 'en');
+      const langIndex = partsDefault.findIndex((p) => /^[a-z]{2}(-[A-Za-z]{2,4})?$/.test(p));
       if (langIndex >= 0) {
         partsDefault[langIndex] = lang;
         partsDefault[partsDefault.length - 1] = fname;

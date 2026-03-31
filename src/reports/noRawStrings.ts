@@ -55,6 +55,16 @@ export function isPartOfComposedText(node: any): boolean {
 }
 // ─── end composed text detection ───
 
+const UI_PROPERTY_NAMES = new Set([
+  'label', 'title', 'heading', 'subtitle', 'caption',
+  'description', 'text', 'message', 'content',
+  'question', 'answer',
+  'placeholder', 'tooltip', 'hint',
+  'buttonText', 'linkText', 'cta',
+  'error', 'warning', 'info', 'success',
+  'name', 'summary', 'detail',
+]);
+
 export const noRawStringsRule: Rule.RuleModule = {
   meta: {
     type: 'suggestion',
@@ -491,7 +501,7 @@ export const noRawStringsRule: Rule.RuleModule = {
             const value = String(node.value ?? '').trim();
             if (!value) return null;
             const key = generateOriginalKey(filename, node, value);
-            keyMap[key] = { text: value, file: filename, nodeType: String(node?.type ?? 'Unknown') };
+            keyMap[key] = { text: value, file: path.relative(process.cwd(), filename), nodeType: String(node?.type ?? 'Unknown') };
             return [...importFixes, fixer.replaceText(node, `{${createTranslationExpressionFromKey(key)}}`)];
           }
 
@@ -500,7 +510,7 @@ export const noRawStringsRule: Rule.RuleModule = {
             if (!value) return null;
 
             const key = generateOriginalKey(filename, node, value);
-            keyMap[key] = { text: value, file: filename, nodeType: String(node?.type ?? 'Unknown') };
+            keyMap[key] = { text: value, file: path.relative(process.cwd(), filename), nodeType: String(node?.type ?? 'Unknown') };
 
             if (node.parent?.type === 'JSXExpressionContainer') {
               return [...importFixes, fixer.replaceText(node, createTranslationExpressionFromKey(key))];
@@ -523,7 +533,7 @@ export const noRawStringsRule: Rule.RuleModule = {
             if (!value) return null;
 
             const key = generateOriginalKey(filename, node, value);
-            keyMap[key] = { text: value, file: filename, nodeType: String(node?.type ?? 'Unknown') };
+            keyMap[key] = { text: value, file: path.relative(process.cwd(), filename), nodeType: String(node?.type ?? 'Unknown') };
 
             if (node.parent?.type === 'JSXExpressionContainer') {
               return [...importFixes, fixer.replaceText(node, createTranslationExpressionFromKey(key))];
@@ -577,15 +587,6 @@ export const noRawStringsRule: Rule.RuleModule = {
           const propKey = node.parent.key;
           const keyName = propKey?.type === 'Identifier' ? propKey.name :
                           propKey?.type === 'Literal' ? String(propKey.value) : '';
-          const UI_PROPERTY_NAMES = new Set([
-            'label', 'title', 'heading', 'subtitle', 'caption',
-            'description', 'text', 'message', 'content',
-            'question', 'answer',
-            'placeholder', 'tooltip', 'hint',
-            'buttonText', 'linkText', 'cta',
-            'error', 'warning', 'info', 'success',
-            'name', 'summary', 'detail',
-          ]);
           if (UI_PROPERTY_NAMES.has(keyName)) {
             report(node);
           }
@@ -609,20 +610,10 @@ export const noRawStringsRule: Rule.RuleModule = {
           return;
         }
 
-        // Data-structure context (same UI property detection as Literal)
         if (parentType === 'Property' && node.parent.value === node) {
           const propKey = node.parent.key;
           const keyName = propKey?.type === 'Identifier' ? propKey.name :
                           propKey?.type === 'Literal' ? String(propKey.value) : '';
-          const UI_PROPERTY_NAMES = new Set([
-            'label', 'title', 'heading', 'subtitle', 'caption',
-            'description', 'text', 'message', 'content',
-            'question', 'answer',
-            'placeholder', 'tooltip', 'hint',
-            'buttonText', 'linkText', 'cta',
-            'error', 'warning', 'info', 'success',
-            'name', 'summary', 'detail',
-          ]);
           if (UI_PROPERTY_NAMES.has(keyName)) {
             report(node);
           }

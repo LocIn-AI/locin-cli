@@ -103,9 +103,12 @@ export async function runCli(argv = process.argv.slice(2)) {
       return;
     }
 
+    const projectInfo = await findProjectRoot(process.cwd());
+    const interactiveRepoRoot = projectInfo?.repoRoot;
+
     while (true) {
       const iterationArgs = { ...args, _: [] as Array<string | number> };
-      const selected = await chooseCommandInteractively(iterationArgs);
+      const selected = await chooseCommandInteractively(iterationArgs, interactiveRepoRoot);
       const result = await execute(selected.command, iterationArgs);
       const ok = isCommandSuccess(result);
 

@@ -31,19 +31,6 @@ export async function analyzeCommand(args: ParsedArgs = {}, repoRoot = process.c
     logHuman(`- i18n init files: ${i18next.foundInitFiles.length}`);
     logHuman(`- locale files: ${i18next.foundLocaleFiles.length}`);
 
-    const scan = await scanRawStringsWithEslint(root, { fix: shouldFix });
-
-    logHuman(pc.bold('\nRaw string scan'));
-    logHuman(`- files scanned: ${scan.filesScanned}`);
-    if (shouldFix) {
-      logHuman(`- potential untranslated strings (before fix): ${scan.initialIssueCount}`);
-      logHuman(`- remaining after autofix: ${scan.issueCount}`);
-      logHuman(`- files with findings (before/after): ${scan.initialFilesWithIssues}/${scan.finalFilesWithIssues}`);
-      logHuman(`- fix mode: enabled (auto-fixed occurrences: ${scan.fixedCount})`);
-    } else {
-      logHuman(`- potential untranslated strings: ${scan.issueCount}`);
-    }
-
     if (!hasSomeI18nSignals) {
       logHuman(
         pc.yellow('\nNo strong i18next setup signals found. You can still fix flagged strings and then run extract.'),
@@ -68,7 +55,23 @@ export async function analyzeCommand(args: ParsedArgs = {}, repoRoot = process.c
         if (setup.createdFiles.length > 0) {
           logHuman(pc.green(`Created ${setup.createdFiles.length} i18n support files.`));
         }
+        if (setup.tsconfigUpdated) {
+          logHuman(pc.green('Enabled resolveJsonModule in tsconfig.json for locale imports.'));
+        }
       }
+    }
+
+    const scan = await scanRawStringsWithEslint(root, { fix: shouldFix });
+
+    logHuman(pc.bold('\nRaw string scan'));
+    logHuman(`- files scanned: ${scan.filesScanned}`);
+    if (shouldFix) {
+      logHuman(`- potential untranslated strings (before fix): ${scan.initialIssueCount}`);
+      logHuman(`- remaining after autofix: ${scan.issueCount}`);
+      logHuman(`- files with findings (before/after): ${scan.initialFilesWithIssues}/${scan.finalFilesWithIssues}`);
+      logHuman(`- fix mode: enabled (auto-fixed occurrences: ${scan.fixedCount})`);
+    } else {
+      logHuman(`- potential untranslated strings: ${scan.issueCount}`);
     }
 
     if (scan.issueCount > 0) {

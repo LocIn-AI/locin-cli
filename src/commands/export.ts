@@ -9,6 +9,7 @@ import { readCliConfig, writeCliConfig } from '../services/fs/config';
 import { isJsonMode, logHuman, logError } from '../cli/output';
 import { EXIT_AUTH_FAILURE, EXIT_VALIDATION } from '../cli/exitCodes';
 import { TARGET_LANGUAGES } from '../config/languages';
+import { updateI18nConfig } from '../services/i18next/setup';
 
 function getStringArg(args: ParsedArgs, ...names: string[]): string | undefined {
   for (const name of names) {
@@ -125,6 +126,7 @@ export async function exportCommand(args: ParsedArgs = {}, repoRoot = process.cw
     );
 
     logHuman(pc.green(`Exported and wrote ${result.writtenFiles.length} files.`));
+    await updateI18nConfig(repoRoot);
     return { writtenFiles: result.writtenFiles };
   } catch (error) {
     if (error instanceof DeviceAuthorizationError) {

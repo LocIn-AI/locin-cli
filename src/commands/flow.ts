@@ -4,7 +4,7 @@ import type { ParsedArgs } from '../cli/types';
 import { detectI18next } from '../services/detect/i18next';
 import { scanRawStringsWithEslint } from '../services/detect/rawStrings';
 import { extractI18nextResources } from '../services/i18next/parser';
-import { ensureI18nextSupport } from '../services/i18next/setup';
+import { ensureI18nextSupport, updateI18nConfig } from '../services/i18next/setup';
 import { toErrorMessage } from '../utils/errors';
 import { uploadCommand } from './upload';
 import { translateCommand } from './translate';
@@ -91,6 +91,9 @@ export async function flowCommand(args: ParsedArgs = {}, repoRoot = process.cwd(
     if (setup.createdFiles.length > 0) {
       logHuman(pc.green(`Created ${setup.createdFiles.length} i18n support files.`));
     }
+    if (setup.tsconfigUpdated) {
+      logHuman(pc.green('Enabled resolveJsonModule in tsconfig.json for locale imports.'));
+    }
 
     const verification = await detectI18next(repoRoot);
     if (hasCompleteI18nextSetup(verification)) {
@@ -139,6 +142,7 @@ export async function flowCommand(args: ParsedArgs = {}, repoRoot = process.cwd(
   if (wantsExport) {
     await step('export', async () => {
       await exportCommand(args, repoRoot);
+      await updateI18nConfig(repoRoot);
     });
   }
 

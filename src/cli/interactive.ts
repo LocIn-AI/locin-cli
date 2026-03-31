@@ -1,7 +1,11 @@
+import * as fs from 'node:fs';
+import * as path from 'node:path';
 import { cancel, isCancel, select, text } from '@clack/prompts';
 import type { ParsedArgs } from './types';
 
 const BACK_VALUE = '__back__' as const;
+const SELECT_DIR = '__select__' as const;
+const GO_UP = '__up__' as const;
 
 type InteractiveSelection = {
   command: string;
@@ -14,7 +18,70 @@ function onCancel(): never {
 
 const backOption = { value: BACK_VALUE, label: '← Back to menu' };
 
-async function maybePromptScope(args: ParsedArgs): Promise<typeof BACK_VALUE | void> {
+function listSubdirectories(dirPath: string): string[] {
+  try {
+    return fs.readdirSync(dirPath, { withFileTypes: true })
+      .filter((e) => e.isDirectory() && !e.name.startsWith('.') && e.name !== 'node_modules' && e.name !== 'dist')
+      .map((e) => e.name)
+      .sort();
+  } catch {
+    return [];
+  }
+}
+
+async function browsePath(repoRoot: string, message: string): Promise<typeof BACK_VALUE | string | undefined> {
+  let currentDir = repoRoot;
+
+  while (true) {
+    const subdirs = listSubdirectories(currentDir);
+    const relative = path.relative(repoRoot, currentDir) || '.';
+
+    const options: Array<{ value: string; label: string; hint?: string }> = [
+      { value: SELECT_DIR, label: `✓ Use: ${relative}`, hint: 'select this directory' },
+    ];
+
+    if (currentDir !== repoRoot) {
+      options.push({ value: GO_UP, label: '↑ Parent directory' });
+    }
+
+    for (const dir of subdirs.slice(0, 15)) {
+      const preview = path.join(relative, dir);
+      options.push({ value: dir, label: `  ${dir}/`, hint: preview });
+    }
+
+    if (subdirs.length > 15) {
+      options.push({ value: '__manual__', label: `  ... ${subdirs.length - 15} more (type manually)` });
+    }
+
+    options.push({ value: BACK_VALUE, label: '← Back to menu' });
+
+    const picked = await select({ message: `${message} (browsing: ${relative})`, options });
+    if (isCancel(picked)) onCancel();
+
+    if (picked === BACK_VALUE) return BACK_VALUE;
+    if (picked === SELECT_DIR) {
+      const result = path.relative(repoRoot, currentDir);
+      return result || undefined;
+    }
+    if (picked === GO_UP) {
+      currentDir = path.dirname(currentDir);
+      continue;
+    }
+    if (picked === '__manual__') {
+      const manual = await text({
+        message: 'Type path relative to project root',
+        placeholder: 'src/components',
+      });
+      if (isCancel(manual)) onCancel();
+      const trimmed = String(manual ?? '').trim();
+      return trimmed || undefined;
+    }
+
+    currentDir = path.resolve(currentDir, picked);
+  }
+}
+
+async function maybePromptScope(args: ParsedArgs, repoRoot?: string): Promise<typeof BACK_VALUE | void> {
   const useCustomSection = await select({
     message: 'Use a custom section (subfolder) in this project?',
     options: [
@@ -27,19 +94,64 @@ async function maybePromptScope(args: ParsedArgs): Promise<typeof BACK_VALUE | v
   if (useCustomSection === BACK_VALUE) return BACK_VALUE;
   if (useCustomSection !== 'yes') return;
 
-  const scope = await text({
-    message: 'Section path relative to project root',
-    placeholder: 'apps/web/src',
-  });
-  if (isCancel(scope)) onCancel();
-
-  const trimmed = String(scope ?? '').trim();
-  if (trimmed.length > 0) {
-    args.scope = trimmed;
+  if (repoRoot) {
+    const result = await browsePath(repoRoot, 'Select scope directory');
+    if (result === BACK_VALUE) return BACK_VALUE;
+    if (result) args.scope = result;
+  } else {
+    const scope = await text({
+      message: 'Section path relative to project root',
+      placeholder: 'apps/web/src',
+    });
+    if (isCancel(scope)) onCancel();
+    const trimmed = String(scope ?? '').trim();
+    if (trimmed.length > 0) args.scope = trimmed;
   }
 }
 
-export async function chooseCommandInteractively(args: ParsedArgs): Promise<InteractiveSelection> {
+async function browseForOutputPath(repoRoot: string | undefined, message: string): Promise<typeof BACK_VALUE | string | undefined> {
+  if (!repoRoot) {
+    const outputPath = await text({
+      message,
+      placeholder: 'locales/en/translation.json',
+    });
+    if (isCancel(outputPath)) onCancel();
+    return String(outputPath ?? '').trim() || undefined;
+  }
+
+  const choice = await select({
+    message: 'How do you want to specify the output path?',
+    options: [
+      { value: 'browse', label: 'Browse directories' },
+      { value: 'type', label: 'Type it manually' },
+      backOption,
+    ],
+  });
+  if (isCancel(choice)) onCancel();
+  if (choice === BACK_VALUE) return BACK_VALUE;
+
+  if (choice === 'browse') {
+    const dir = await browsePath(repoRoot, 'Select output directory');
+    if (dir === BACK_VALUE) return BACK_VALUE;
+    const filename = await text({
+      message: 'Filename',
+      placeholder: 'translation.json',
+      initialValue: 'translation.json',
+    });
+    if (isCancel(filename)) onCancel();
+    const fname = String(filename ?? 'translation.json').trim() || 'translation.json';
+    return dir ? `${dir}/${fname}` : fname;
+  }
+
+  const outputPath = await text({
+    message,
+    placeholder: 'locales/en/translation.json',
+  });
+  if (isCancel(outputPath)) onCancel();
+  return String(outputPath ?? '').trim() || undefined;
+}
+
+export async function chooseCommandInteractively(args: ParsedArgs, repoRoot?: string): Promise<InteractiveSelection> {
   const serviceOptions = [
     {
       value: 'flow',
@@ -67,7 +179,7 @@ export async function chooseCommandInteractively(args: ParsedArgs): Promise<Inte
     if (isCancel(picked)) onCancel();
 
     if (picked === 'analyze') {
-      const scopeResult = await maybePromptScope(args);
+      const scopeResult = await maybePromptScope(args, repoRoot);
       if (scopeResult === BACK_VALUE) continue;
 
       const fix = await select({
@@ -84,7 +196,7 @@ export async function chooseCommandInteractively(args: ParsedArgs): Promise<Inte
     }
 
     if (picked === 'scan') {
-      const scopeResult = await maybePromptScope(args);
+      const scopeResult = await maybePromptScope(args, repoRoot);
       if (scopeResult === BACK_VALUE) continue;
     }
 
@@ -115,14 +227,9 @@ export async function chooseCommandInteractively(args: ParsedArgs): Promise<Inte
       if (customOut === BACK_VALUE) continue;
 
       if (customOut === 'yes') {
-        const outputPath = await text({
-          message: 'Output path (relative or absolute)',
-          placeholder: 'locales/en/translation.json',
-        });
-        if (isCancel(outputPath)) onCancel();
-        if (String(outputPath ?? '').trim().length > 0) {
-          args.out = String(outputPath).trim();
-        }
+        const result = await browseForOutputPath(repoRoot, 'Output path (relative or absolute)');
+        if (result === BACK_VALUE) continue;
+        if (result) args.out = result;
       }
     }
 

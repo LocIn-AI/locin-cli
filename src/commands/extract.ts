@@ -5,6 +5,7 @@ import { DEFAULT_SOURCE_LANGUAGE } from '../config/paths';
 import { detectI18next } from '../services/detect/i18next';
 import { readCliConfig, writeCliConfig } from '../services/fs/config';
 import { extractI18nextResources } from '../services/i18next/parser';
+import { updateI18nConfig } from '../services/i18next/setup';
 import { fileExists } from '../services/fs/workspace';
 import { toErrorMessage } from '../utils/errors';
 import { text, isCancel, confirm } from '@clack/prompts';
@@ -89,6 +90,7 @@ export async function extractCommand(args: ParsedArgs = {}, repoRoot = process.c
     logHuman(`- newly added keys: ${result.keyCount}`);
     logHuman(`- key-map defaults applied: ${result.mapUsedCount}`);
     logHuman(`- output: ${result.outputPath}`);
+    await updateI18nConfig(root);
     return result;
   } catch (err) {
     logError(pc.red(`Extraction failed: ${toErrorMessage(err)}`));

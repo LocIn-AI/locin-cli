@@ -24,6 +24,28 @@ function isCiMode(args: Record<string, unknown>): boolean {
   return Boolean(args.ci) || Boolean(process.env.CI);
 }
 
+function getScopeFlagValue(args: Record<string, unknown>): string | undefined {
+  const raw = args.scope;
+  if (raw == null) return undefined;
+
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!trimmed) {
+      throw new Error('Flag --scope requires a non-empty path value.');
+    }
+    return trimmed;
+  }
+
+  if (Array.isArray(raw)) {
+    const last = raw[raw.length - 1];
+    if (typeof last === 'string' && last.trim()) {
+      return last.trim();
+    }
+  }
+
+  throw new Error('Flag --scope must be provided as --scope <path>.');
+}
+
 export async function runCli(argv = process.argv.slice(2)) {
   const args = minimist(argv);
 
@@ -67,7 +89,7 @@ export async function runCli(argv = process.argv.slice(2)) {
       repoRoot = project.repoRoot;
 
       try {
-        const scopeValue = typeof commandArgs.scope === 'string' ? String(commandArgs.scope) : undefined;
+        const scopeValue = getScopeFlagValue(commandArgs);
         workspaceRoot = resolveScopedWorkspaceRoot(repoRoot, scopeValue);
       } catch (error) {
         logError(pc.red(`Invalid scope: ${toErrorMessage(error)}`));

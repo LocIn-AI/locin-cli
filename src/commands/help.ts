@@ -35,6 +35,7 @@ Global Flags:
   --ci                  CI mode: implies --json, disables prompts, fails on missing args
   --token <token>       Auth token (JWT or API key starting with lk_)
   --api-base-url <url>  Override API base URL
+  --scope <path>        Limit file-based operations to a subfolder (relative to project root)
 
 Authentication:
   --token <token>       Pass a JWT or API key directly
@@ -57,8 +58,14 @@ Flow Command (full pipeline):
 
 Translate / Export Flags:
   --languages <codes>   Comma-separated target languages (e.g. en,fr,de)
+  --locale <code>       Single-language alias for export (equivalent to --languages <code>)
   --files <names>       Comma-separated file names to scope operation
   LOCIN_LANGUAGES       Env var: default target languages
+
+Completion:
+  locin completion [shell]
+  locin completion --shell <bash|zsh|fish> [--name <name>]
+  locin completions --shell <bash|zsh|fish> [--name <name>]
 
 Translate-specific:
   --wait, -w            Poll until translation job completes
@@ -78,7 +85,6 @@ Other Flags:
   --out <path>          Used with extract (custom output path)
   --name <name>         Used with project create
   --project <ref>       Used with project switch/info/delete
-  --locale <code>       Used with export (single locale)
   --map                 Used with extract (force key-map usage)
 
 Exit Codes:

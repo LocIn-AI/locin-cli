@@ -96,7 +96,7 @@ export async function exportCommand(args: ParsedArgs = {}, repoRoot = process.cw
           }
         }
 
-        let languages = getListArg(args, 'languages', 'lang', 'l');
+        let languages = getListArg(args, 'languages', 'lang', 'l', 'locale');
         if (!languages) {
           const envLangs = (process.env.LOCIN_LANGUAGES ?? '').trim();
           if (envLangs) languages = envLangs.split(',').map((s) => s.trim()).filter(Boolean);
@@ -113,7 +113,7 @@ export async function exportCommand(args: ParsedArgs = {}, repoRoot = process.cw
         }
 
         if (!languages || languages.length === 0) {
-          logError(pc.red('No languages specified. Use --languages en,fr,de or set LOCIN_LANGUAGES.'));
+          logError(pc.red('No languages specified. Use --languages en,fr,de (or --locale en) or set LOCIN_LANGUAGES.'));
           process.exit(EXIT_VALIDATION);
         }
 

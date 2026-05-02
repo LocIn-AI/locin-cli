@@ -62,7 +62,13 @@ const UI_PROPERTY_NAMES = new Set([
   'placeholder', 'tooltip', 'hint',
   'buttonText', 'linkText', 'cta',
   'error', 'warning', 'info', 'success',
-  'name', 'summary', 'detail',
+  'summary', 'detail',
+]);
+
+const CODE_BLOCK_TAGS = new Set(['code', 'pre', 'kbd', 'samp', 'var', 'tt']);
+
+const TRANSLATABLE_HTML_ATTRIBUTES = new Set([
+  'alt', 'title', 'placeholder', 'label', 'download', 'abbr', 'summary',
 ]);
 
 export const noRawStringsRule: Rule.RuleModule = {
@@ -403,6 +409,9 @@ export const noRawStringsRule: Rule.RuleModule = {
       // Material icon names: single word or underscore-separated lowercase (e.g. "auto_awesome", "verified")
       if (/^[a-z][a-z0-9]*(_[a-z0-9]+)*$/.test(value) && value.length <= 30 && !value.includes(' ')) return true;
 
+      // SCREAMING_SNAKE_CASE enum-like identifiers (e.g. "ADMIN", "USER_ROLE", "PRIMARY")
+      if (!value.includes(' ') && /^[A-Z][A-Z0-9_]+$/.test(value) && value.length <= 40) return true;
+
       const hasWhitespace = /\s/.test(value);
       if (!hasWhitespace) {
         const isPathLike = /^(?:\.\.?\/|\/)?[a-z0-9._/-]+$/i.test(value) && value.includes('/');
@@ -450,13 +459,36 @@ export const noRawStringsRule: Rule.RuleModule = {
       if (!attributeName) return false;
       // data-* attributes are never translatable
       if (attributeName.startsWith('data-')) return true;
-      return NON_TRANSLATABLE_ATTRIBUTES.has(attributeName);
+      if (NON_TRANSLATABLE_ATTRIBUTES.has(attributeName)) return true;
+      // aria-* attributes are always potentially user-facing
+      if (attributeName.startsWith('aria-')) return false;
+
+      // For built-in lowercase HTML elements, skip attributes that aren't
+      // in the known-translatable set. Custom components (PascalCase) keep
+      // the permissive default since their prop semantics are user-defined.
+      const opening = node?.parent;
+      if (opening?.type === 'JSXOpeningElement') {
+        const nameNode = opening.name;
+        const tagName = nameNode?.type === 'JSXIdentifier' ? String(nameNode.name ?? '') : '';
+        if (tagName && tagName[0] >= 'a' && tagName[0] <= 'z') {
+          return !TRANSLATABLE_HTML_ATTRIBUTES.has(attributeName);
+        }
+      }
+      return false;
     }
 
-    /**
-     * Detect if a node is inside an icon-font element (Material Symbols, Material Icons,
-     * Font Awesome, etc.). Icon names are code identifiers, not translatable text.
-     */
+    function isInsideCodeBlockElement(node: any): boolean {
+      let parent = node?.parent;
+      while (parent) {
+        if (parent.type === 'JSXElement') {
+          const tag = getJSXElementTag(parent);
+          if (CODE_BLOCK_TAGS.has(tag)) return true;
+        }
+        parent = parent.parent;
+      }
+      return false;
+    }
+
     function isInsideIconFontElement(node: any): boolean {
       let parent = node?.parent;
       while (parent) {
@@ -488,6 +520,7 @@ export const noRawStringsRule: Rule.RuleModule = {
     function report(node: any) {
       if (isInDisabledRange(node)) return;
       if (isPartOfComposedText(node)) return;
+      if (isInsideCodeBlockElement(node)) return;
       if (isInsideIconFontElement(node)) return;
       if (!isAllowedNode(node)) return;
 

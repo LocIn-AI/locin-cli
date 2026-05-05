@@ -2,7 +2,7 @@ import { ESLint } from 'eslint';
 import * as path from 'node:path';
 import * as fs from 'node:fs';
 import * as tsParser from '@typescript-eslint/parser';
-import { noRawStringsRule } from '../../reports/noRawStrings';
+import pluginI18next from 'eslint-plugin-i18next';
 
 export type RawStringIssue = {
   filePath: string;
@@ -25,7 +25,7 @@ export type RawStringScanResult = {
 const JS_TS_PATTERNS = ['**/*.{js,jsx,ts,tsx}'];
 const DEFAULT_IGNORES = ['**/node_modules/**', '**/dist/**', '**/.git/**', '**/*.d.ts'];
 
-const DETECTION_RULE_ID = 'internalization/no-raw-strings';
+const DETECTION_RULE_ID = 'i18next/no-literal-string';
 
 type LintMessageLike = ESLint.LintResult['messages'][number];
 
@@ -212,11 +212,7 @@ function createPluginEslint(repoRoot: string) {
           },
         },
         plugins: {
-          internalization: {
-            rules: {
-              'no-raw-strings': noRawStringsRule,
-            },
-          },
+          i18next: pluginI18next,
         },
         rules: {
           [DETECTION_RULE_ID]: 'warn',
@@ -246,14 +242,10 @@ function createFixEslint(repoRoot: string, allowedIssueKeys: string[]) {
           },
         },
         plugins: {
-          internalization: {
-            rules: {
-              'no-raw-strings': noRawStringsRule,
-            },
-          },
+          i18next: pluginI18next,
         },
         rules: {
-          'internalization/no-raw-strings': ['warn', { allowedIssueKeys }],
+          'i18next/no-literal-string': ['warn', { allowedIssueKeys }],
         },
       },
     ],

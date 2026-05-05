@@ -3,6 +3,7 @@ import * as path from 'node:path';
 import * as fs from 'node:fs';
 import * as tsParser from '@typescript-eslint/parser';
 import pluginI18next from 'eslint-plugin-i18next';
+import { noRawStringsRule } from '../../reports/noRawStrings';
 
 export type RawStringIssue = {
   filePath: string;
@@ -26,6 +27,7 @@ const JS_TS_PATTERNS = ['**/*.{js,jsx,ts,tsx}'];
 const DEFAULT_IGNORES = ['**/node_modules/**', '**/dist/**', '**/.git/**', '**/*.d.ts'];
 
 const DETECTION_RULE_ID = 'i18next/no-literal-string';
+const FIX_RULE_ID = 'internalization/no-raw-strings';
 
 type LintMessageLike = ESLint.LintResult['messages'][number];
 
@@ -242,10 +244,14 @@ function createFixEslint(repoRoot: string, allowedIssueKeys: string[]) {
           },
         },
         plugins: {
-          i18next: pluginI18next,
+          internalization: {
+            rules: {
+              'no-raw-strings': noRawStringsRule,
+            },
+          },
         },
         rules: {
-          'i18next/no-literal-string': ['warn', { allowedIssueKeys }],
+          [FIX_RULE_ID]: ['warn', { allowedIssueKeys }],
         },
       },
     ],

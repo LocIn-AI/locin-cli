@@ -1,6 +1,7 @@
 import minimist from 'minimist';
-import { intro, outro } from '@clack/prompts';
+import { intro, outro, confirm, isCancel } from '@clack/prompts';
 import pc from 'picocolors';
+import * as path from 'node:path';
 import { routeCommand } from './router';
 import { chooseCommandInteractively } from './interactive';
 import { runWithLoadingBar } from './loadingBar';
@@ -83,14 +84,45 @@ export async function runCli(argv = process.argv.slice(2)) {
       const project = await findProjectRoot(repoRoot);
       if (!project) {
         logError(pc.red('No package.json found in current directory or parent directories.'));
-        logError(pc.dim('Run this command inside a project with package.json.'));
+        logError(pc.dim('Run this command inside a project with package.json (searched up to 5 levels up).'));
         return undefined;
       }
+
+      let useTraversedScope = false;
+      if (project.traversed) {
+        const relStart = path.relative(project.repoRoot, project.startDir) || '.';
+        const canPrompt = !ci && !json && process.stdin.isTTY;
+        if (canPrompt) {
+          const accepted = await confirm({
+            message: `No package.json here — found one ${project.levelsUp} level(s) up at ${project.repoRoot}. Use it as project root and limit analysis to "${relStart}"?`,
+            initialValue: true,
+          });
+          if (isCancel(accepted)) {
+            logError(pc.yellow('Cancelled.'));
+            return undefined;
+          }
+          if (!accepted) {
+            logError(pc.red('Aborted: no package.json in the current directory.'));
+            return undefined;
+          }
+          useTraversedScope = true;
+        } else {
+          logHuman(pc.dim(`Using ${project.repoRoot} as project root; analyzing "${relStart}".`));
+          useTraversedScope = true;
+        }
+      }
+
       repoRoot = project.repoRoot;
 
       try {
         const scopeValue = getScopeFlagValue(commandArgs);
-        workspaceRoot = resolveScopedWorkspaceRoot(repoRoot, scopeValue);
+        if (scopeValue) {
+          workspaceRoot = resolveScopedWorkspaceRoot(repoRoot, scopeValue);
+        } else if (useTraversedScope) {
+          workspaceRoot = project.startDir;
+        } else {
+          workspaceRoot = repoRoot;
+        }
       } catch (error) {
         logError(pc.red(`Invalid scope: ${toErrorMessage(error)}`));
         return undefined;

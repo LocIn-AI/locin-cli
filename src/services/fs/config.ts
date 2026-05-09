@@ -16,6 +16,7 @@ const DEFAULT_CONFIG: CliConfig = {
   localeOutputPath: DEFAULT_LOCALE_OUTPUT,
   sourcePatterns: DEFAULT_SOURCE_PATTERNS,
   targetLanguages: [],
+  offerDeepScan: true,
 };
 
 export function getDefaultCliConfig(): CliConfig {
@@ -27,6 +28,7 @@ export function getDefaultCliConfig(): CliConfig {
     projectId: undefined,
     sourceLanguage: DEFAULT_SOURCE_LANGUAGE,
     targetLanguages: [],
+    offerDeepScan: true,
   };
 }
 

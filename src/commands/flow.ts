@@ -3,6 +3,8 @@ import pc from 'picocolors';
 import type { ParsedArgs } from '../cli/types';
 import { detectI18next } from '../services/detect/i18next';
 import { scanRawStringsWithEslint } from '../services/detect/rawStrings';
+import { offerDeepScan, type OfferDeepScanOutcome } from '../services/detect/offerDeepScan';
+import { type DeepScanResult } from '../services/detect/candidates';
 import { extractI18nextResources } from '../services/i18next/parser';
 import { ensureI18nextSupport, updateI18nConfig } from '../services/i18next/setup';
 import { toErrorMessage } from '../utils/errors';
@@ -82,6 +84,19 @@ export async function flowCommand(args: ParsedArgs = {}, repoRoot = process.cwd(
     const scan = await scanRawStringsWithEslint(repoRoot, { fix: false });
     logHuman(pc.bold(`Raw string scan complete: ${scan.issueCount} potential untranslated strings.`));
   });
+
+  // ─── Deep scan offer (after Pass 1) ───────────────────────────────────────
+  // Same UX as `analyze`: silently skipped for non-Pro / non-entitled users.
+  // In TTY we prompt; in non-TTY the --deep flag is the gate.
+  const deepOutcome = await offerDeepScan(repoRoot, {
+    flagSet: hasFlag(args, 'deep', 'deep-scan'),
+    interactive: isTTY,
+    apiBaseUrl: typeof args['api-base-url'] === 'string' ? (args['api-base-url'] as string) : undefined,
+    apiToken: typeof args.token === 'string' ? (args.token as string) : undefined,
+    onLog: (m) => logHuman(m),
+    onProgress: ({ message }) => logHuman(pc.dim(`  ${message}`)),
+  });
+  reportFlowDeepScanOutcome(deepOutcome);
 
   await step('setup', async () => {
     const setup = await ensureI18nextSupport(repoRoot);
@@ -176,6 +191,60 @@ export async function flowCommand(args: ParsedArgs = {}, repoRoot = process.cwd(
     const answer = await confirm({ message, initialValue: true });
     if (isCancel(answer)) onCancel();
     return Boolean(answer);
+  }
+}
+
+function reportFlowDeepScanOutcome(outcome: OfferDeepScanOutcome) {
+  switch (outcome.kind) {
+    case 'not-entitled':
+    case 'no-candidates':
+    case 'skipped-non-tty':
+    case 'declined':
+      return;
+    case 'project-missing':
+      logError(pc.yellow(`Deep scan: ${outcome.message}`));
+      return;
+    case 'completed':
+      logHuman(pc.bold('\nDeep scan (Pass 2)'));
+      reportFlowDeepScanResult(outcome.result);
+      return;
+  }
+}
+
+function reportFlowDeepScanResult(result: DeepScanResult) {
+  switch (result.reason) {
+    case 'no-candidates':
+      logHuman(pc.dim('  No additional candidates found beyond Pass 1.'));
+      return;
+    case 'project-missing':
+      logError(pc.yellow(`  Skipped: ${result.message}`));
+      return;
+    case 'auth-failed':
+      logError(pc.yellow(`  Skipped: authentication required (${result.message ?? 'unknown'}).`));
+      return;
+    case 'project-not-found':
+      logError(pc.yellow(`  Skipped: project not found or you are not a member.`));
+      return;
+    case 'classifier-failed': {
+      const detail = result.errors[0]?.message ?? 'unknown error';
+      logError(pc.yellow(`  Classifier unavailable: ${detail}.`));
+      logHuman(pc.dim(`  Candidates collected: ${result.candidatesFound}`));
+      return;
+    }
+    case 'no-confirmed':
+      logHuman(`  Candidates collected: ${result.candidatesFound}`);
+      logHuman(`  Classified: ${result.candidatesClassified}`);
+      logHuman(pc.dim('  Server confirmed 0 user-facing strings — nothing to fix.'));
+      return;
+    case 'fixed':
+      logHuman(`  Candidates collected: ${result.candidatesFound}`);
+      logHuman(`  Classified: ${result.candidatesClassified}`);
+      logHuman(`  Confirmed user-facing: ${result.candidatesConfirmed}`);
+      logHuman(pc.green(`  Fixes applied: ${result.fixesApplied}`));
+      if (result.errors.length > 0) {
+        logHuman(pc.dim(`  (${result.errors.length} batch error(s) — see above)`));
+      }
+      return;
   }
 }
 

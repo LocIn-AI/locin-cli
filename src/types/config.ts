@@ -10,6 +10,10 @@ export const CliConfigSchema = z.object({
   token: z.string().optional(),
   projectId: z.number().optional(),
   targetLanguages: z.array(z.string().min(1)).default([]),
+  // Whether to offer the Pass-2 deep-scan prompt after the main fixer step.
+  // Set to false to suppress the offering when it gets noisy. The --deep flag
+  // still forces a run regardless of this setting.
+  offerDeepScan: z.boolean().default(true),
 });
 
 export type CliConfig = z.infer<typeof CliConfigSchema>;

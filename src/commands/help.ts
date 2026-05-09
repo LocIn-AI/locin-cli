@@ -82,6 +82,7 @@ Validate Flags:
 Other Flags:
   --reset               Used with init (reset existing config to defaults)
   --fix                 Used with analyze (autofix safe findings)
+  --deep, --deep-scan   Used with analyze and flow (server-classified Pass 2 — non-JSX positions; Pro plan + projectId + auth)
   --out <path>          Used with extract (custom output path)
   --name <name>         Used with project create
   --project <ref>       Used with project switch/info/delete

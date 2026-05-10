@@ -9,6 +9,7 @@ import { findProjectRoot, resolveScopedWorkspaceRoot } from '../services/fs/proj
 import { toErrorMessage } from '../utils/errors';
 import { EXIT_SUCCESS, EXIT_ERROR, EXIT_AUTH_FAILURE, EXIT_VALIDATION } from './exitCodes';
 import { setJsonMode, isJsonMode, outputJson, logError, logHuman, type CliResult } from './output';
+import { enableDebug, debugLog } from './debug';
 
 function shouldShowLoader(command: string) {
   const normalized = String(command || '').toLowerCase();
@@ -63,6 +64,11 @@ export async function runCli(argv = process.argv.slice(2)) {
   if (json) {
     setJsonMode(true);
   }
+
+  if (Boolean(args.debug)) {
+    enableDebug(true);
+  }
+  debugLog('cli', 'parsed argv', { argv, ci, json, debug: Boolean(args.debug) });
 
   if (!json) {
     intro(pc.cyan('locin'));

@@ -1,6 +1,6 @@
 import axios from 'axios';
 
-export const DEFAULT_API_BASE_URL = 'http://localhost:5000';
+export const DEFAULT_API_BASE_URL = 'http://host.docker.internal:5000';
 const DEFAULT_API_TIMEOUT_MS = 20_000;
 
 function resolveApiTimeoutMs() {

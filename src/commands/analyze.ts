@@ -10,6 +10,7 @@ import { confirm, isCancel } from '@clack/prompts';
 import { extractCommand } from './extract';
 import { toErrorMessage } from '../utils/errors';
 import { isJsonMode, logHuman, logError } from '../cli/output';
+import { debugLog } from '../cli/debug';
 
 function hasFlag(args: ParsedArgs, ...names: string[]) {
   return names.some((name) => Boolean(args[name]));
@@ -57,8 +58,14 @@ export async function analyzeCommand(args: ParsedArgs = {}, repoRoot = process.c
         if (setup.createdFiles.length > 0) {
           logHuman(pc.green(`Created ${setup.createdFiles.length} i18n support files.`));
         }
+        if (setup.skippedI18nFile) {
+          logHuman(pc.dim(`Left existing ${setup.skippedI18nFile} untouched (no locin marker — treated as user-owned).`));
+        }
         if (setup.tsconfigUpdated) {
           logHuman(pc.green('Enabled resolveJsonModule in tsconfig.json for locale imports.'));
+        }
+        if (setup.tsconfigError) {
+          logHuman(pc.yellow(`Could not update tsconfig.json (${setup.tsconfigError}). Add "resolveJsonModule": true manually.`));
         }
       }
     }
@@ -93,11 +100,8 @@ export async function analyzeCommand(args: ParsedArgs = {}, repoRoot = process.c
       }
     }
 
-    if (shouldFix && scan.fixedCount > 0) {
+    if (shouldFix && scan.fixedCount > 0 && process.stdin.isTTY && !isJsonMode()) {
       try {
-        if (!process.stdin.isTTY || isJsonMode()) {
-          return;
-        }
         const runExtract = await confirm({
           message: 'Auto-fix applied. Would you like to run extraction now? ',
         });
@@ -116,8 +120,24 @@ export async function analyzeCommand(args: ParsedArgs = {}, repoRoot = process.c
     // Always offered to entitled users after the main fixer step. The flag
     // toggles the prompt's default to Yes (and is the gate in non-TTY); the
     // helper silently skips users without entitlement or candidates.
+    //
+    // Short-circuit: if there are no remaining raw strings (either nothing
+    // was ever found, OR --fix cleaned every potential one), skip the whole
+    // section. --deep still forces the offer (Pass 2 catches non-JSX
+    // positions Pass 1 misses, so a power user may want it even at count 0).
+    const deepFlagSet = hasFlag(args, 'deep', 'deep-scan');
+    if (scan.issueCount === 0 && !deepFlagSet) {
+      debugLog('deep-scan', 'skipped: remaining raw-string count is 0 and --deep not set', {
+        initialIssueCount: scan.initialIssueCount,
+        issueCount: scan.issueCount,
+        fixedCount: scan.fixedCount,
+      });
+      return;
+    }
+
     const outcome = await offerDeepScan(root, {
-      flagSet: hasFlag(args, 'deep', 'deep-scan'),
+      flagSet: deepFlagSet,
+      acceptCloudClassifier: hasFlag(args, 'accept-cloud-classifier'),
       interactive: process.stdin.isTTY && !isJsonMode(),
       apiBaseUrl: typeof args['api-base-url'] === 'string' ? (args['api-base-url'] as string) : undefined,
       apiToken: typeof args.token === 'string' ? (args.token as string) : undefined,
@@ -136,7 +156,10 @@ function reportOfferOutcome(outcome: OfferDeepScanOutcome) {
     case 'no-candidates':
     case 'skipped-non-tty':
     case 'declined':
-      // Silent — these are the boring "don't bother the user" cases.
+    case 'consent-declined':
+    case 'consent-required':
+      // Silent — these are the boring "don't bother the user" cases. The
+      // consent helper already emits a yellow hint when --deep was set.
       return;
     case 'project-missing':
       logError(pc.yellow(`Deep scan: ${outcome.message}`));

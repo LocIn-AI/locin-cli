@@ -13,6 +13,7 @@ import { translateCommand } from './translate';
 import { exportCommand } from './export';
 import { validateCommand } from './validate';
 import { isJsonMode, logHuman, logError } from '../cli/output';
+import { debugLog } from '../cli/debug';
 
 function hasFlag(args: ParsedArgs, ...names: string[]) {
   return names.some((name) => Boolean(args[name]));
@@ -80,23 +81,33 @@ export async function flowCommand(args: ParsedArgs = {}, repoRoot = process.cwd(
     }
   }
 
+  let scanRemainingCount = 0;
   await step('scan', async () => {
     const scan = await scanRawStringsWithEslint(repoRoot, { fix: false });
+    scanRemainingCount = scan.issueCount;
     logHuman(pc.bold(`Raw string scan complete: ${scan.issueCount} potential untranslated strings.`));
   });
 
   // ─── Deep scan offer (after Pass 1) ───────────────────────────────────────
   // Same UX as `analyze`: silently skipped for non-Pro / non-entitled users.
   // In TTY we prompt; in non-TTY the --deep flag is the gate.
-  const deepOutcome = await offerDeepScan(repoRoot, {
-    flagSet: hasFlag(args, 'deep', 'deep-scan'),
-    interactive: isTTY,
-    apiBaseUrl: typeof args['api-base-url'] === 'string' ? (args['api-base-url'] as string) : undefined,
-    apiToken: typeof args.token === 'string' ? (args.token as string) : undefined,
-    onLog: (m) => logHuman(m),
-    onProgress: ({ message }) => logHuman(pc.dim(`  ${message}`)),
-  });
-  reportFlowDeepScanOutcome(deepOutcome);
+  // Short-circuit: skip when no raw strings are left to find (flow doesn't
+  // run --fix here, so this is just "Pass 1 found zero"). --deep overrides.
+  const deepFlagSet = hasFlag(args, 'deep', 'deep-scan');
+  if (scanRemainingCount === 0 && !deepFlagSet) {
+    debugLog('deep-scan', 'skipped: remaining raw-string count is 0 and --deep not set');
+  } else {
+    const deepOutcome = await offerDeepScan(repoRoot, {
+      flagSet: deepFlagSet,
+      acceptCloudClassifier: hasFlag(args, 'accept-cloud-classifier'),
+      interactive: isTTY,
+      apiBaseUrl: typeof args['api-base-url'] === 'string' ? (args['api-base-url'] as string) : undefined,
+      apiToken: typeof args.token === 'string' ? (args.token as string) : undefined,
+      onLog: (m) => logHuman(m),
+      onProgress: ({ message }) => logHuman(pc.dim(`  ${message}`)),
+    });
+    reportFlowDeepScanOutcome(deepOutcome);
+  }
 
   await step('setup', async () => {
     const setup = await ensureI18nextSupport(repoRoot);
@@ -106,8 +117,14 @@ export async function flowCommand(args: ParsedArgs = {}, repoRoot = process.cwd(
     if (setup.createdFiles.length > 0) {
       logHuman(pc.green(`Created ${setup.createdFiles.length} i18n support files.`));
     }
+    if (setup.skippedI18nFile) {
+      logHuman(pc.dim(`Left existing ${setup.skippedI18nFile} untouched (no locin marker — treated as user-owned).`));
+    }
     if (setup.tsconfigUpdated) {
       logHuman(pc.green('Enabled resolveJsonModule in tsconfig.json for locale imports.'));
+    }
+    if (setup.tsconfigError) {
+      logHuman(pc.yellow(`Could not update tsconfig.json (${setup.tsconfigError}). Add "resolveJsonModule": true manually.`));
     }
 
     const verification = await detectI18next(repoRoot);
@@ -200,6 +217,8 @@ function reportFlowDeepScanOutcome(outcome: OfferDeepScanOutcome) {
     case 'no-candidates':
     case 'skipped-non-tty':
     case 'declined':
+    case 'consent-declined':
+    case 'consent-required':
       return;
     case 'project-missing':
       logError(pc.yellow(`Deep scan: ${outcome.message}`));

@@ -36,6 +36,7 @@ Global Flags:
   --token <token>       Auth token (JWT or API key starting with lk_)
   --api-base-url <url>  Override API base URL
   --scope <path>        Limit file-based operations to a subfolder (relative to project root)
+  --debug               Print eligibility/auth/entitlement debug logs to stderr (also: LOCIN_DEBUG=1)
 
 Authentication:
   --token <token>       Pass a JWT or API key directly
@@ -83,6 +84,8 @@ Other Flags:
   --reset               Used with init (reset existing config to defaults)
   --fix                 Used with analyze (autofix safe findings)
   --deep, --deep-scan   Used with analyze and flow (server-classified Pass 2 — non-JSX positions; Pro plan + projectId + auth)
+  --accept-cloud-classifier
+                        Grants and persists cloud-classifier consent for deep scan (also: LOCIN_ACCEPT_CLOUD_CLASSIFIER=1)
   --out <path>          Used with extract (custom output path)
   --name <name>         Used with project create
   --project <ref>       Used with project switch/info/delete

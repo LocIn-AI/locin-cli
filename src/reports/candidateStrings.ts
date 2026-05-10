@@ -35,6 +35,16 @@ import { generateSemanticKey } from './keyGen';
 // is a known UI name, is skipped.
 // ─────────────────────────────────────────────────────────────────────────────
 
+// Hard cap on how many candidates the rule collects across the whole lint
+// run. The candidate rule is intentionally permissive (every non-JSX string
+// literal that has at least one letter), so on a real codebase it can emit
+// hundreds of thousands of reports — enough to OOM ESLint at >2GB heap.
+// 5000 is well above the server's per-batch limit (200) and gives us 25
+// batches' worth of work before we stop. Once the cap is hit, both
+// collection and context.report are skipped, so ESLint's own state
+// stops growing too.
+const MAX_CANDIDATES = 5000;
+
 export type CandidateContext =
   | 'object-value'
   | 'array-element'
@@ -58,6 +68,8 @@ export type Candidate = {
 
 // ─── Side-channel collection ─────────────────────────────────────────────────
 const collectedByFile = new Map<string, Candidate[]>();
+let totalCollected = 0;
+let capHit = false;
 
 export function getCollectedCandidates(): Candidate[] {
   const all: Candidate[] = [];
@@ -67,6 +79,17 @@ export function getCollectedCandidates(): Candidate[] {
 
 export function clearCollectedCandidates(): void {
   collectedByFile.clear();
+  totalCollected = 0;
+  capHit = false;
+}
+
+/** True if the last collection run hit MAX_CANDIDATES and stopped early. */
+export function didCollectionHitCap(): boolean {
+  return capHit;
+}
+
+export function getCandidateCap(): number {
+  return MAX_CANDIDATES;
 }
 
 // Stable hash matching the server's contract: sha256(text + snippet + context).
@@ -127,6 +150,46 @@ function isInsideTCall(node: any): boolean {
   return false;
 }
 
+// Calls whose arguments are conventionally NOT user-facing UI text. Walking
+// parents (not just immediate) means nested literals like
+// `describe('foo', () => { it('bar', () => expect(x).toBe('baz')) })` all
+// get skipped, which is what we want — none of those strings render to a
+// user. This is the single biggest false-positive source on real codebases.
+const NON_UI_CALL_NAMES = new Set([
+  // logging
+  'log', 'warn', 'error', 'info', 'debug', 'trace', 'dir', 'table', 'group', 'groupEnd', 'time', 'timeEnd', 'count', 'assert',
+  // test runners (mocha/jest/vitest/jasmine/etc)
+  'describe', 'it', 'test', 'suite', 'context',
+  'xdescribe', 'xit', 'xtest', 'fdescribe', 'fit', 'ftest',
+  'beforeEach', 'afterEach', 'beforeAll', 'afterAll', 'before', 'after',
+  // assertion helpers
+  'expect', 'assert', 'should',
+  // identifier-y constructors
+  'Symbol',
+  // module loaders
+  'require', 'requireActual',
+]);
+
+function isInsideNonUiCall(node: any): boolean {
+  let p = node?.parent;
+  while (p) {
+    if (p.type === 'CallExpression' || p.type === 'NewExpression') {
+      const c = p.callee;
+      if (c?.type === 'Identifier' && NON_UI_CALL_NAMES.has(c.name)) return true;
+      if (c?.type === 'MemberExpression') {
+        // console.log / logger.warn / jest.fn / etc. — match either side.
+        const objName = c.object?.name;
+        const propName = c.property?.name;
+        if (objName === 'console') return true;
+        if (objName === 'logger' || objName === 'log') return true;
+        if (typeof propName === 'string' && NON_UI_CALL_NAMES.has(propName)) return true;
+      }
+    }
+    p = p.parent;
+  }
+  return false;
+}
+
 function isInImportLike(node: any): boolean {
   let p = node?.parent;
   while (p) {
@@ -162,12 +225,81 @@ function isInTypeOrAccessPosition(node: any): boolean {
   return false;
 }
 
-// ─── Minimal text-shape filter ───────────────────────────────────────────────
+// ─── Text-shape filter ───────────────────────────────────────────────────────
+// Goal: cheaply reject the obvious non-UI strings (URLs, paths, identifiers,
+// CSS class blobs, etc.) before paying for hashing + snippet building. We're
+// not trying to match the server classifier's precision; we're trying to
+// keep the candidate count in the low hundreds on a real codebase rather
+// than the tens of thousands that a "any string with a letter" filter
+// produces.
+const FILE_EXT_RE =
+  /\.(?:js|jsx|ts|tsx|cjs|mjs|css|scss|sass|less|json|jsonc|html?|md|mdx|svg|png|jpe?g|gif|webp|ico|wasm|map|lock|toml|ya?ml|xml|woff2?|ttf|otf|eot|mp[34]|webm|ogg|wav|pdf|zip|tar|gz|sh|bat|ps1|env)$/i;
+
 function isObviouslyNotText(text: string): boolean {
   const trimmed = text.trim();
   if (!trimmed) return true;
-  if (trimmed.length <= 2) return true;
+  if (trimmed.length < 3) return true;
   if (!/\p{L}/u.test(trimmed)) return true;
+
+  // URL-ish: scheme://… or scheme: with no spaces.
+  if (/^[a-z][a-z0-9+\-.]{0,30}:\/\//i.test(trimmed)) return true;
+  if (/^(?:mailto|tel|data|file|chrome|chrome-extension|about|blob):/i.test(trimmed)) return true;
+
+  // Filesystem paths.
+  if (/^\.{1,2}\//.test(trimmed)) return true;        // "./x", "../x"
+  if (/^\//.test(trimmed) && !/\s/.test(trimmed)) return true; // "/foo/bar"
+  if (/^[a-zA-Z]:[\\/]/.test(trimmed)) return true;   // "C:\…", "C:/…"
+  if (/^~\//.test(trimmed)) return true;              // "~/.config"
+
+  // Anything ending in a known file extension (paths or bare filenames).
+  if (FILE_EXT_RE.test(trimmed) && !/\s/.test(trimmed)) return true;
+
+  // Hex colors / common id formats.
+  if (/^#[0-9a-fA-F]{3,8}$/.test(trimmed)) return true;
+  if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(trimmed)) return true;
+
+  // No whitespace at all? Probably an identifier of some kind. Reject the
+  // common shapes.
+  if (!/\s/.test(trimmed)) {
+    // SCREAMING_SNAKE_CASE — env vars, constants, action types.
+    if (/^[A-Z][A-Z0-9_]*$/.test(trimmed)) return true;
+    // Pure kebab-case / snake_case identifiers.
+    if (/^[a-z][a-z0-9]*(?:[-_][a-z0-9]+)+$/i.test(trimmed)) return true;
+    // Dotted access paths: "user.profile.name", "a.b.c".
+    if (/^[a-zA-Z_$][\w$]*(?:\.[a-zA-Z_$][\w$]*)+$/.test(trimmed)) return true;
+    // Tailwind-ish single token: contains `:` (variant) or `/` (size) or
+    // multiple `-`s, all lowercase. e.g. "hover:bg-blue-500", "w-1/2".
+    if (
+      /^[a-z0-9:/_-]+$/i.test(trimmed) &&
+      (trimmed.includes(':') || (trimmed.match(/-/g)?.length ?? 0) >= 2)
+    ) {
+      return true;
+    }
+  } else {
+    // Has whitespace — could be UI text OR a CSS class blob.
+    // Reject if every space-separated token looks like a CSS/Tailwind class
+    // (no letters-only words, every token has `-`, `:`, `_`, or `/`).
+    const tokens = trimmed.split(/\s+/);
+    if (
+      tokens.length >= 2 &&
+      tokens.every(
+        (t) =>
+          /^[a-z0-9:/_-]+$/i.test(t) &&
+          (t.includes('-') || t.includes(':') || t.includes('_') || t.includes('/')),
+      )
+    ) {
+      return true;
+    }
+  }
+
+  // Final guard: real UI text almost always has either (a) a space, (b)
+  // sentence punctuation, or (c) at least 4 letters. Reject 3-char
+  // identifier-y leftovers like "foo".
+  const hasSpace = /\s/.test(trimmed);
+  const hasSentencePunct = /[.!?…]/.test(trimmed);
+  const letterCount = (trimmed.match(/\p{L}/gu) ?? []).length;
+  if (!hasSpace && !hasSentencePunct && letterCount < 4) return true;
+
   return false;
 }
 
@@ -344,10 +476,17 @@ export const candidateStringsRule: Rule.RuleModule = {
     }
 
     function visit(node: any): void {
+      // Detection-mode safety valve. Once we've hit the cap, stop doing any
+      // work — no walking, no hashing, no context.report. Fix mode is
+      // exempt because allowedHashes already bounds the work to confirmed
+      // candidates.
+      if (!fixMode && capHit) return;
+
       if (isInsideJSX(node)) return;
       if (isInsideTCall(node)) return;
       if (isInImportLike(node)) return;
       if (isInTypeOrAccessPosition(node)) return;
+      if (isInsideNonUiCall(node)) return;
 
       const text = getStringValue(node);
       if (text == null) return;
@@ -391,6 +530,10 @@ export const candidateStringsRule: Rule.RuleModule = {
       }
 
       // ─── Detection mode: collect candidate, no fix ───
+      if (totalCollected >= MAX_CANDIDATES) {
+        capHit = true;
+        return;
+      }
       const list = collectedByFile.get(filename) ?? [];
       list.push({
         hash,
@@ -403,6 +546,7 @@ export const candidateStringsRule: Rule.RuleModule = {
         snippet,
       });
       collectedByFile.set(filename, list);
+      totalCollected++;
 
       context.report({
         node,

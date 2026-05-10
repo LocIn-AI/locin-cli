@@ -1,4 +1,5 @@
 import type { AxiosInstance } from 'axios';
+import { debugLog } from '../../cli/debug';
 
 const STRING_CLASSIFIER_ENTITLEMENT_ENDPOINT =
   'api/v1/cli/entitlements/string-classifier';
@@ -38,14 +39,22 @@ export type EntitlementCheck = {
 export async function checkStringClassifierEntitlement(
   client: AxiosInstance,
 ): Promise<EntitlementCheck> {
+  debugLog('entitlement', 'GET request', { endpoint: STRING_CLASSIFIER_ENTITLEMENT_ENDPOINT });
   try {
     const response = await client.get<{ entitled?: boolean }>(
       STRING_CLASSIFIER_ENTITLEMENT_ENDPOINT,
     );
     const entitled = Boolean(response.data?.entitled);
+    debugLog('entitlement', 'response 200', {
+      status: response.status,
+      entitled,
+      raw: response.data,
+    });
     return { entitled, reason: entitled ? 'ok' : 'not-pro' };
   } catch (err) {
     const status = (err as { response?: { status?: number } } | null)?.response?.status;
+    const message = err instanceof Error ? err.message : String(err);
+    debugLog('entitlement', 'request failed', { status, message });
     if (status === 401) return { entitled: false, reason: 'auth' };
     if (status === 403) return { entitled: false, reason: 'not-pro' };
     if (status === 404) return { entitled: false, reason: 'unsupported' };

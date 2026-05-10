@@ -4,9 +4,12 @@ import * as tsParser from '@typescript-eslint/parser';
 import {
   candidateStringsRule,
   clearCollectedCandidates,
+  didCollectionHitCap,
+  getCandidateCap,
   getCollectedCandidates,
   type Candidate,
 } from '../../reports/candidateStrings';
+import { debugLog } from '../../cli/debug';
 import { readCliConfig } from '../fs/config';
 import { withAuthenticatedApiClient } from '../api/session';
 import {
@@ -20,6 +23,34 @@ import {
 const JS_TS_PATTERNS = ['**/*.{js,jsx,ts,tsx}'];
 const DEFAULT_IGNORES = ['**/node_modules/**', '**/dist/**', '**/.git/**', '**/*.d.ts'];
 const RULE_ID = 'internalization/candidate-strings';
+
+/**
+ * Split user-configured sourcePatterns into positive globs (for lintFiles)
+ * and negation globs (rolled into the ignore list). lintFiles only accepts
+ * positive patterns; ignores need to live on the flat-config side.
+ */
+function partitionSourcePatterns(patterns: readonly string[] | undefined): {
+  positives: string[];
+  negations: string[];
+} {
+  if (!patterns || patterns.length === 0) {
+    return { positives: JS_TS_PATTERNS, negations: [] };
+  }
+  const positives: string[] = [];
+  const negations: string[] = [];
+  for (const p of patterns) {
+    if (typeof p !== 'string' || p.length === 0) continue;
+    if (p.startsWith('!')) {
+      negations.push(p.slice(1));
+    } else {
+      positives.push(p);
+    }
+  }
+  return {
+    positives: positives.length > 0 ? positives : JS_TS_PATTERNS,
+    negations,
+  };
+}
 
 export type DeepScanReason =
   | 'no-candidates'        // candidate rule found nothing — no work, no error
@@ -53,15 +84,22 @@ type ApplyOptions = {
   client?: AxiosInstance;
 };
 
-function buildEslint(repoRoot: string, allowedHashes: string[] = []): ESLint {
+function buildEslint(
+  repoRoot: string,
+  allowedHashes: string[] = [],
+  filePatterns: string[] = JS_TS_PATTERNS,
+  extraIgnores: string[] = [],
+): ESLint {
   return new ESLint({
     cwd: repoRoot,
     fix: allowedHashes.length > 0,
     overrideConfigFile: true,
     overrideConfig: [
+      // Global ignore block (flat-config requirement: ignores act globally
+      // only when they're the sole key in a config object).
+      { ignores: [...DEFAULT_IGNORES, ...extraIgnores] },
       {
-        files: JS_TS_PATTERNS,
-        ignores: DEFAULT_IGNORES,
+        files: filePatterns,
         languageOptions: {
           parser: tsParser as never,
           parserOptions: {
@@ -105,12 +143,33 @@ function toWireCandidate(c: Candidate, repoRoot: string): WireCandidate {
  * Run the candidate rule in detection mode and return what it found.
  * No network, no fixes. Cheap enough to call before prompting the user
  * about whether to proceed with classification.
+ *
+ * Honors `sourcePatterns` from .locin-cli.json so users can scope the
+ * walk (default narrows to `src/**`). Without this, an unconfigured project
+ * walks the whole repo and the candidate rule can OOM ESLint on large
+ * codebases.
  */
 export async function collectDeepCandidates(repoRoot: string): Promise<Candidate[]> {
   clearCollectedCandidates();
-  const detectEslint = buildEslint(repoRoot);
-  await detectEslint.lintFiles(JS_TS_PATTERNS);
-  return getCollectedCandidates();
+
+  const config = await readCliConfig(repoRoot);
+  const { positives, negations } = partitionSourcePatterns(config.sourcePatterns);
+  debugLog('deep-scan', 'lint patterns', {
+    positives,
+    negations,
+    cap: getCandidateCap(),
+  });
+
+  const detectEslint = buildEslint(repoRoot, [], positives, negations);
+  await detectEslint.lintFiles(positives);
+  const collected = getCollectedCandidates();
+  if (didCollectionHitCap()) {
+    debugLog('deep-scan', 'candidate cap hit — stopped collecting early', {
+      cap: getCandidateCap(),
+      collected: collected.length,
+    });
+  }
+  return collected;
 }
 
 export type ApplyDeepClassificationResult = Omit<DeepScanResult, 'candidatesFound'> & {
@@ -228,8 +287,10 @@ export async function applyDeepClassification(
     message: `Applying fixes to ${confirmedHashes.length} confirmed candidate(s)...`,
   });
 
-  const fixEslint = buildEslint(repoRoot, confirmedHashes);
-  const fixResults = await fixEslint.lintFiles(JS_TS_PATTERNS);
+  const config = await readCliConfig(repoRoot);
+  const { positives, negations } = partitionSourcePatterns(config.sourcePatterns);
+  const fixEslint = buildEslint(repoRoot, confirmedHashes, positives, negations);
+  const fixResults = await fixEslint.lintFiles(positives);
   await ESLint.outputFixes(fixResults);
 
   let fixesApplied = 0;

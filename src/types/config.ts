@@ -14,6 +14,12 @@ export const CliConfigSchema = z.object({
   // Set to false to suppress the offering when it gets noisy. The --deep flag
   // still forces a run regardless of this setting.
   offerDeepScan: z.boolean().default(true),
+  // First-run opt-in for sending candidate strings (text + snippet + file path
+  // + enclosing function) to the cloud classifier. Undefined = never asked;
+  // true = consented; false = declined. Persisted by offerDeepScan after the
+  // first prompt. The --accept-cloud-classifier flag / LOCIN_ACCEPT_CLOUD_CLASSIFIER
+  // env var both set this to true non-interactively.
+  cloudClassifierConsent: z.boolean().optional(),
 });
 
 export type CliConfig = z.infer<typeof CliConfigSchema>;

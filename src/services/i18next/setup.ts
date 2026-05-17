@@ -18,6 +18,21 @@ const GENERATED_HEADER =
 const SOURCE_DIR_CANDIDATES = ['src', 'app', 'lib', 'source'];
 const I18N_FILE_EXTS = ['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs'];
 
+const I18N_FILE_STEMS = [
+  'i18n',
+  'i18n/index',
+  'i18n/setup',
+  'i18n/config',
+  'i18next',
+  'lib/i18n',
+  'config/i18n',
+  'localization',
+  'localization/index',
+];
+
+const ENTRY_FILE_STEMS = ['main', 'index'];
+const ENTRY_FILE_EXTS = ['.tsx', '.ts', '.jsx', '.js', '.mjs', '.cjs'];
+
 type PackageJsonShape = {
   dependencies?: Record<string, string>;
   devDependencies?: Record<string, string>;
@@ -30,6 +45,8 @@ export type I18nextSetupResult = {
   tsconfigUpdated: boolean;
   skippedI18nFile?: string;
   tsconfigError?: string;
+  entryFileUpdated?: string;
+  entryFileMissing?: boolean;
 };
 
 function parsePackageJson(raw: string): PackageJsonShape {
@@ -48,11 +65,8 @@ function detectSourceDir(repoRoot: string): string {
   return '.';
 }
 
-function isTypeScriptProject(repoRoot: string, existingFile: string | null): boolean {
-  if (existingFile) {
-    const ext = path.extname(existingFile);
-    return ext === '.ts' || ext === '.tsx';
-  }
+// tsconfig.json over file ext: stale .js from a pre-TS-migration project would lie.
+function isTypeScriptProject(repoRoot: string): boolean {
   return fs.existsSync(path.resolve(repoRoot, 'tsconfig.json'));
 }
 
@@ -304,14 +318,86 @@ async function ensureTsconfigResolveJsonModule(
   }
 }
 
-function findExistingI18nFile(repoRoot: string): string | null {
-  for (const dir of [...SOURCE_DIR_CANDIDATES, '.']) {
-    for (const ext of I18N_FILE_EXTS) {
-      const filePath = path.resolve(repoRoot, dir, `i18n${ext}`);
-      if (fs.existsSync(filePath)) return filePath;
+function escapeRegex(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function findEntryFile(repoRoot: string, sourceDir: string): string | null {
+  const dirs = [sourceDir, repoRoot];
+  for (const dir of dirs) {
+    for (const stem of ENTRY_FILE_STEMS) {
+      for (const ext of ENTRY_FILE_EXTS) {
+        const candidate = path.resolve(dir, `${stem}${ext}`);
+        if (fs.existsSync(candidate)) return candidate;
+      }
     }
   }
   return null;
+}
+
+async function ensureI18nImportInEntry(
+  entryFilePath: string,
+  i18nFilePath: string,
+): Promise<{ updated: boolean; alreadyImported: boolean }> {
+  let raw: string;
+  try {
+    raw = await readTextFile(entryFilePath);
+  } catch {
+    return { updated: false, alreadyImported: false };
+  }
+
+  let rel = path.relative(path.dirname(entryFilePath), i18nFilePath).replace(/\\/g, '/');
+  rel = rel.replace(/\.(tsx?|jsx?|mjs|cjs)$/, '');
+  if (!rel.startsWith('.')) rel = `./${rel}`;
+
+  const importPattern = new RegExp(
+    `(?:from|import)\\s+['"]${escapeRegex(rel)}(?:\\.(?:tsx?|jsx?|mjs|cjs))?['"]`,
+  );
+  if (importPattern.test(raw)) {
+    return { updated: false, alreadyImported: true };
+  }
+
+  const importLine = `import '${rel}';\n`;
+  const shebangMatch = raw.match(/^#!.*\n/);
+  const newRaw = shebangMatch
+    ? raw.slice(0, shebangMatch[0].length) + importLine + raw.slice(shebangMatch[0].length)
+    : importLine + raw;
+
+  await writeTextFile(entryFilePath, newRaw);
+  return { updated: true, alreadyImported: false };
+}
+
+function findExistingI18nFile(repoRoot: string): string | null {
+  for (const dir of [...SOURCE_DIR_CANDIDATES, '.']) {
+    for (const stem of I18N_FILE_STEMS) {
+      for (const ext of I18N_FILE_EXTS) {
+        const filePath = path.resolve(repoRoot, dir, `${stem}${ext}`);
+        if (fs.existsSync(filePath)) return filePath;
+      }
+    }
+  }
+  return null;
+}
+
+// Placeholders so the generated config's static imports resolve before translate/export populates them.
+async function ensureTargetLocaleFiles(
+  repoRoot: string,
+  localeOutputPath: string,
+  sourceLanguage: string,
+  targetLanguages: string[],
+): Promise<string[]> {
+  const createdRelPaths: string[] = [];
+  const sourceLangLower = sourceLanguage.toLowerCase();
+  for (const lang of targetLanguages) {
+    if (lang === sourceLangLower) continue;
+    const targetPath = applySourceLanguageToLocalePath(localeOutputPath, lang);
+    const absolutePath = path.resolve(repoRoot, targetPath);
+    if (!(await fileExists(absolutePath))) {
+      await writeTextFile(absolutePath, '{}\n');
+      createdRelPaths.push(path.relative(repoRoot, absolutePath));
+    }
+  }
+  return createdRelPaths;
 }
 
 function fileIsLocinGenerated(absolutePath: string): boolean {
@@ -358,15 +444,48 @@ export async function ensureI18nextSupport(repoRoot: string): Promise<I18nextSet
     createdFiles.push(path.relative(repoRoot, absoluteSourceLocale));
   }
 
+  // 2b. Target-language placeholders so generated imports resolve at build time.
+  const targetLanguages = (cliConfig.targetLanguages ?? []).map((l) => l.toLowerCase());
+  const createdTargetLocales = await ensureTargetLocaleFiles(
+    repoRoot,
+    localeOutputPath,
+    sourceLanguage,
+    targetLanguages,
+  );
+  createdFiles.push(...createdTargetLocales);
+
   // 3. i18n setup file: detect source dir, respect user-owned files
   const existingI18nFile = findExistingI18nFile(repoRoot);
-  const isTs = isTypeScriptProject(repoRoot, existingI18nFile);
-  const sourceDir = existingI18nFile ? path.dirname(existingI18nFile) : path.resolve(repoRoot, detectSourceDir(repoRoot));
-  const fileExt = existingI18nFile ? path.extname(existingI18nFile) : isTs ? '.ts' : '.js';
-  const i18nSetupPath = existingI18nFile ?? path.resolve(sourceDir, `i18n${fileExt}`);
+  const isTs = isTypeScriptProject(repoRoot);
+  const canonicalExt = isTs ? '.ts' : '.js';
+
+  let staleI18nFileToRemove: string | null = null;
+  let sourceDir: string;
+  let i18nSetupPath: string;
+  const existingIsLocinGenerated = existingI18nFile !== null && fileIsLocinGenerated(existingI18nFile);
+  const userOwned = existingI18nFile !== null && !existingIsLocinGenerated;
+  const needsExtMigration =
+    existingI18nFile !== null &&
+    existingIsLocinGenerated &&
+    path.extname(existingI18nFile) !== canonicalExt;
+
+  if (needsExtMigration && existingI18nFile) {
+    const oldDir = path.dirname(existingI18nFile);
+    const oldStem = path.basename(existingI18nFile, path.extname(existingI18nFile));
+    sourceDir = oldDir;
+    i18nSetupPath = path.resolve(oldDir, `${oldStem}${canonicalExt}`);
+    staleI18nFileToRemove = existingI18nFile;
+  } else if (existingI18nFile) {
+    sourceDir = path.dirname(existingI18nFile);
+    i18nSetupPath = existingI18nFile;
+  } else {
+    sourceDir = path.resolve(repoRoot, detectSourceDir(repoRoot));
+    i18nSetupPath = path.resolve(sourceDir, `i18n${canonicalExt}`);
+  }
 
   let skippedI18nFile: string | undefined;
-  const userOwned = existingI18nFile !== null && !fileIsLocinGenerated(existingI18nFile);
+  let entryFileUpdated: string | undefined;
+  let entryFileMissing = false;
 
   if (!userOwned) {
     const discoveredLangs = discoverLocaleLanguages(repoRoot, localeOutputPath, sourceLanguage);
@@ -382,10 +501,26 @@ export async function ensureI18nextSupport(repoRoot: string): Promise<I18nextSet
       i18nFileDir: sourceDir,
     });
 
-    const isNew = !existingI18nFile;
+    const isNew = !existingI18nFile || existingI18nFile !== i18nSetupPath;
     await writeTextFile(i18nSetupPath, i18nContent);
     if (isNew) createdFiles.push(path.relative(repoRoot, i18nSetupPath));
-  } else {
+
+    if (staleI18nFileToRemove && staleI18nFileToRemove !== i18nSetupPath) {
+      try {
+        await fs.promises.unlink(staleI18nFileToRemove);
+      } catch {}
+    }
+
+    const entryFile = findEntryFile(repoRoot, sourceDir);
+    if (entryFile) {
+      const injection = await ensureI18nImportInEntry(entryFile, i18nSetupPath);
+      if (injection.updated) {
+        entryFileUpdated = path.relative(repoRoot, entryFile);
+      }
+    } else {
+      entryFileMissing = true;
+    }
+  } else if (existingI18nFile) {
     skippedI18nFile = path.relative(repoRoot, existingI18nFile);
   }
 
@@ -400,6 +535,8 @@ export async function ensureI18nextSupport(repoRoot: string): Promise<I18nextSet
     tsconfigUpdated: tsconfigResult.updated,
     skippedI18nFile,
     tsconfigError: tsconfigResult.error,
+    entryFileUpdated,
+    entryFileMissing,
   };
 }
 
@@ -416,8 +553,10 @@ export async function updateI18nConfig(repoRoot: string): Promise<void> {
   const ext = path.extname(existingFile);
   const isTs = ext === '.ts' || ext === '.tsx';
 
-  const discoveredLangs = discoverLocaleLanguages(repoRoot, localeOutputPath, sourceLanguage);
   const targetLangs = (cliConfig.targetLanguages ?? []).map((l) => l.toLowerCase());
+  await ensureTargetLocaleFiles(repoRoot, localeOutputPath, sourceLanguage, targetLangs);
+
+  const discoveredLangs = discoverLocaleLanguages(repoRoot, localeOutputPath, sourceLanguage);
   const allLangs = [...new Set([sourceLanguage, ...targetLangs, ...discoveredLangs])].sort();
 
   const content = generateI18nConfig({

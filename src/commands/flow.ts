@@ -126,6 +126,16 @@ export async function flowCommand(args: ParsedArgs = {}, repoRoot = process.cwd(
     if (setup.tsconfigError) {
       logHuman(pc.yellow(`Could not update tsconfig.json (${setup.tsconfigError}). Add "resolveJsonModule": true manually.`));
     }
+    if (setup.entryFileUpdated) {
+      logHuman(pc.green(`Wired i18n init into ${setup.entryFileUpdated}.`));
+    }
+    if (setup.entryFileMissing) {
+      logHuman(
+        pc.yellow(
+          "Could not find an entry file (main.* / index.*) to import i18n. Add `import './i18n';` to your app entry manually, or translations will render as blanks.",
+        ),
+      );
+    }
 
     const verification = await detectI18next(repoRoot);
     if (hasCompleteI18nextSetup(verification)) {
@@ -136,7 +146,7 @@ export async function flowCommand(args: ParsedArgs = {}, repoRoot = process.cwd(
   });
 
   await step('extract', async () => {
-    const extraction = await extractI18nextResources({ repoRoot });
+    const extraction = await extractI18nextResources({ repoRoot, useKeyMap: true });
     logHuman(pc.green(`Generated translation file: ${extraction.outputPath}`));
   });
 

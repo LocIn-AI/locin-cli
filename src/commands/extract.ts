@@ -8,7 +8,7 @@ import { extractI18nextResources } from '../services/i18next/parser';
 import { updateI18nConfig } from '../services/i18next/setup';
 import { fileExists } from '../services/fs/workspace';
 import { toErrorMessage } from '../utils/errors';
-import { text, isCancel, confirm } from '@clack/prompts';
+import { text, isCancel } from '@clack/prompts';
 import { isJsonMode, logHuman, logError } from '../cli/output';
 
 export async function extractCommand(args: ParsedArgs = {}, repoRoot = process.cwd()) {
@@ -31,19 +31,11 @@ export async function extractCommand(args: ParsedArgs = {}, repoRoot = process.c
     const outputPath = typeof args.out === 'string' ? String(args.out) : undefined;
     const keyMapPath = path.resolve(root, '.locin', 'key-map.json');
     const hasKeyMap = await fileExists(keyMapPath);
-    let useKeyMap = false;
+    let useKeyMap: boolean;
     if (typeof args.map === 'boolean') {
       useKeyMap = Boolean(args.map) && hasKeyMap;
-    } else if (hasKeyMap) {
-      if (!process.stdin.isTTY || isJsonMode()) {
-        useKeyMap = false;
-      } else {
-        const useMapAnswer = await confirm({
-          message: 'Found .locin/key-map.json. Use it for extraction values?',
-          initialValue: true,
-        });
-        useKeyMap = !isCancel(useMapAnswer) && Boolean(useMapAnswer);
-      }
+    } else {
+      useKeyMap = hasKeyMap;
     }
 
     let sourceLang =

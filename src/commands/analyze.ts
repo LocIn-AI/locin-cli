@@ -67,6 +67,16 @@ export async function analyzeCommand(args: ParsedArgs = {}, repoRoot = process.c
         if (setup.tsconfigError) {
           logHuman(pc.yellow(`Could not update tsconfig.json (${setup.tsconfigError}). Add "resolveJsonModule": true manually.`));
         }
+        if (setup.entryFileUpdated) {
+          logHuman(pc.green(`Wired i18n init into ${setup.entryFileUpdated}.`));
+        }
+        if (setup.entryFileMissing) {
+          logHuman(
+            pc.yellow(
+              "Could not find an entry file (main.* / index.*) to import i18n. Add `import './i18n';` to your app entry manually, or translations will render as blanks.",
+            ),
+          );
+        }
       }
     }
 

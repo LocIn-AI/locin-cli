@@ -1,29 +1,51 @@
 {
   "name": "locin",
   "version": "1.0.0",
-  "description": "",
-  "license": "ISC",
-  "author": "",
+  "description": "LocIn CLI — scan your codebase for translatable strings, set up i18next, and sync translations with the LocIn localization platform.",
+  "keywords": [
+    "i18n",
+    "i18next",
+    "localization",
+    "internationalization",
+    "translation",
+    "cli",
+    "locin"
+  ],
+  "homepage": "https://locin.dev",
+  "license": "UNLICENSED",
+  "private": false,
+  "author": "hamitarsln",
   "type": "commonjs",
   "main": "dist/index.js",
   "bin": {
     "locin": "dist/index.js"
   },
+  "files": [
+    "dist/index.js",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
   "scripts": {
     "build": "tsup && node scripts/fixShebang.mjs",
     "dev": "tsup --watch",
     "start": "node dist/index.js",
-    "start:build": "npm run build && npm run start"
+    "start:build": "npm run build && npm run start",
+    "prepublishOnly": "npm run build"
   },
   "devDependencies": {
+    "@types/adm-zip": "^0.5.7",
+    "@types/minimist": "^1.2.5",
     "@types/node": "^25.0.9",
     "tsup": "^8.5.1",
     "typescript": "^5.9.3"
   },
   "dependencies": {
     "@clack/prompts": "^0.11.0",
-    "@types/adm-zip": "^0.5.7",
-    "@types/minimist": "^1.2.5",
     "@typescript-eslint/parser": "^8.56.0",
     "adm-zip": "^0.5.16",
     "axios": "^1.13.5",
@@ -31,7 +53,6 @@
     "eslint-plugin-i18next": "^6.1.3",
     "form-data": "^4.0.5",
     "globby": "^16.1.0",
-    "i18next-parser": "^9.3.0",
     "minimist": "^1.2.8",
     "picocolors": "^1.1.1",
     "zod": "^4.3.5"

@@ -10,10 +10,17 @@
 
 ## Installation
 
-Install globally to get the `locin` binary on your `PATH`:
+Install globally from npm:
 
 ```bash
-npm install -g locin
+npm install -g locinai
+```
+
+This installs two equivalent commands on your `PATH` — use whichever you prefer:
+
+```bash
+locin     # short form
+locinai   # same command
 ```
 
 Run with no arguments to open the interactive command picker:

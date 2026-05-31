@@ -1,5 +1,5 @@
 {
-  "name": "locin",
+  "name": "locinai",
   "version": "1.0.0",
   "description": "LocIn CLI — scan your codebase for translatable strings, set up i18next, and sync translations with the LocIn localization platform.",
   "keywords": [
@@ -18,7 +18,8 @@
   "type": "commonjs",
   "main": "dist/index.js",
   "bin": {
-    "locin": "dist/index.js"
+    "locin": "dist/index.js",
+    "locinai": "dist/index.js"
   },
   "files": [
     "dist/index.js",

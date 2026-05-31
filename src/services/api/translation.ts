@@ -1,3 +1,21 @@
+/**
+ * DISABLED — kept for future use, not deleted on purpose.
+ *
+ * This module targets the endpoints `api/v1/translations/upload` and
+ * `api/v1/translations/download`, which do NOT exist on the backend today.
+ * No command imports these functions — the live flows use the project-scoped
+ * endpoints in `./projects.ts` instead (`projects/:id/strings/upload`,
+ * `projects/:id/export`, `projects/:id/translate/batch`).
+ *
+ * Calling anything here against the production API would 404. It is commented
+ * out (rather than removed) so it can be revived quickly if/when the backend
+ * gains a generic translations upload/download API.
+ *
+ * To restore: delete the block-comment markers below and re-add the file's
+ * exports to the consuming command(s).
+ */
+
+/*
 import type { AxiosInstance } from 'axios';
 import { globby } from 'globby';
 import * as path from 'node:path';
@@ -134,3 +152,6 @@ export async function downloadTranslations(
     response: response.data,
   };
 }
+*/
+
+export {};

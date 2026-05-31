@@ -3,6 +3,7 @@ import { intro, outro, confirm, isCancel } from '@clack/prompts';
 import pc from 'picocolors';
 import * as path from 'node:path';
 import { routeCommand } from './router';
+import { helpCommand } from '../commands/help';
 import { chooseCommandInteractively } from './interactive';
 import { runWithLoadingBar } from './loadingBar';
 import { findProjectRoot, resolveScopedWorkspaceRoot } from '../services/fs/project';
@@ -55,6 +56,14 @@ export async function runCli(argv = process.argv.slice(2)) {
     const pkg = await import('../../package.json');
     const version = (pkg as { version?: string }).version ?? 'unknown';
     process.stdout.write(`locin v${version}\n`);
+    process.exit(EXIT_SUCCESS);
+  }
+
+  // --help / -h are minimist flags, so they never arrive as a positional
+  // command. Handle them up front (mirroring --version) instead of falling
+  // through to the interactive picker.
+  if (args.help || args.h) {
+    await helpCommand();
     process.exit(EXIT_SUCCESS);
   }
 

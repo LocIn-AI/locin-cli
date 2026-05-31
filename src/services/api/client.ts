@@ -1,6 +1,8 @@
 import axios from 'axios';
 
-export const DEFAULT_API_BASE_URL = 'http://host.docker.internal:5000';
+// Production API. Override with the LOCIN_API_BASE_URL env var or the
+// --api-base-url flag for local/dev work (e.g. http://localhost:5000).
+export const DEFAULT_API_BASE_URL = 'https://api.locin.dev';
 const DEFAULT_API_TIMEOUT_MS = 20_000;
 
 function resolveApiTimeoutMs() {

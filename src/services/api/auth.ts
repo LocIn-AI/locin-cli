@@ -197,8 +197,10 @@ export async function writeCliAuthSession(
   session: CliAuthSession,
   cachePath = getDefaultCliAuthCachePath(),
 ): Promise<string> {
-  await fs.mkdir(path.dirname(cachePath), { recursive: true });
-  await fs.writeFile(cachePath, `${JSON.stringify(session, null, 2)}\n`, 'utf8');
+  // The file holds a bearer token: only the owner may read it.
+  await fs.mkdir(path.dirname(cachePath), { recursive: true, mode: 0o700 });
+  await fs.writeFile(cachePath, `${JSON.stringify(session, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
+  await fs.chmod(cachePath, 0o600); // writeFile's mode only applies when the file is created
   return cachePath;
 }
 

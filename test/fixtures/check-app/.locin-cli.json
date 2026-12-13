@@ -1,0 +1,5 @@
+{
+  "sourceLanguage": "en",
+  "localeOutputPath": "locales/en/translation.json",
+  "targetLanguages": ["de", "ar"]
+}

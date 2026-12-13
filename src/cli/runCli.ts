@@ -15,7 +15,7 @@ import { enableDebug, debugLog } from './debug';
 function shouldShowLoader(command: string) {
   const normalized = String(command || '').toLowerCase();
   if (['help', '--help', '-h'].includes(normalized)) return false;
-  if (['upload', 'export', 'auth', 'analyze', 'flow', 'translate', 'projects', 'project', 'agent'].includes(normalized)) return false;
+  if (['upload', 'export', 'auth', 'analyze', 'flow', 'translate', 'projects', 'project', 'agent', 'check', 'pseudo'].includes(normalized)) return false;
   return true;
 }
 
@@ -23,9 +23,12 @@ function requiresProjectRoot(command: string) {
   return !['help', '--help', '-h'].includes(command);
 }
 
-/** `agent` is run by coding agents in any repo: it uses the project root when there is one, without prompts. */
+/**
+ * `agent` is run by coding agents in any repo, and `check` only needs a URL: both use
+ * the project root when there is one, without prompts.
+ */
 function projectRootIsOptional(command: string) {
-  return command === 'agent';
+  return command === 'agent' || command === 'check';
 }
 
 function isCiMode(args: Record<string, unknown>): boolean {

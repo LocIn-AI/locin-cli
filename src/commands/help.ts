@@ -28,6 +28,8 @@ Commands:
   export         Export files from API and sync locale files
   validate       Validate translations (coverage, placeholders, HTML, length)
   agent          Translate with your own coding agent's model (prepare/submit), no credits
+  pseudo         Write pseudo-locales (en-XA, ar-XB) from your source locale files, offline
+  check          Visual localization QA of a running web app (needs Playwright)
 
 Global Flags:
   --version, -V         Show CLI version
@@ -91,6 +93,22 @@ Agent Command (your agent translates, LocIn checks; no credits charged):
   --limit <n>           Items per prepare call (default 100, max 200)
   --session <id>        Session ID from prepare (default: "sessionId" in the input file)
 
+Pseudo Command (offline, free):
+  locin pseudo [--languages en-XA,ar-XB] [--rtl] [--out <dir>] [--expand 0.4] [--file <path>]
+                        Accented, ~40% longer, [bracketed] copies of the source locale;
+                        placeholders, ICU and HTML tags kept exactly. --rtl adds ar-XB (mirrored)
+
+Check Command (visual QA; needs: npm i -D playwright && npx playwright install chromium):
+  locin check --url <base> [--pages /,/pricing | --pages-file pages.txt]
+              [--locales de,ja,ar,en-XA] [--locale-param query:lng|path-prefix|cookie:NAME|header|none]
+              [--viewport 1280x800,390x844] [--auth-state storage.json] [--out locin-check]
+              [--fail-on error|warning] [--source-locale en] [--ignore <css,...>]
+              [--ignore-text Brand,Words] [--wait-for <css>] [--wait <ms>] [--timeout <s>] [--no-highlights] [--no-scroll]
+                        Screenshots every page × locale × viewport and flags clipped/overflowing
+                        text, ellipsis truncation, off-screen elements, raw i18n keys, untranslated
+                        text and RTL/lang problems. Writes report.json, report.md and shots/.
+                        Exits 1 when a finding is at or above --fail-on
+
 Other Flags:
   --reset               Used with init (reset existing config to defaults)
   --fix                 Used with analyze (autofix safe findings)
@@ -105,10 +123,10 @@ Other Flags:
 Exit Codes:
   0  Success
   1  General error, failed translation job (translate --wait), failed flow step,
-     rejected translations (agent submit)
+     rejected translations (agent submit), findings at or above --fail-on (check)
   2  Authentication failure
   3  Validation failed (validate, or flow when validate is the only failed step)
-     or missing required argument
+     or missing required argument (also: check without Playwright/Chromium installed)
 
 CI/CD Examples:
   # Translate specific languages

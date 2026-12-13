@@ -1,0 +1,7 @@
+body { font: 16px/1.4 Arial, Helvetica, sans-serif; margin: 24px; color: #111; }
+nav a { margin-right: 16px; }
+.cta { width: 150px; white-space: nowrap; padding: 8px 12px; font-size: 16px; border: 1px solid #333; background: #ffd400; }
+.save { width: 150px; white-space: nowrap; overflow: hidden; padding: 8px 12px; font-size: 16px; border: 1px solid #333; }
+.status { width: 220px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #555; }
+.plan { width: 300px; }
+.compare { width: 560px; border: 1px solid #999; padding: 8px; }

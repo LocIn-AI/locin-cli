@@ -1,0 +1,96 @@
+# Visual localization check on every pull request.
+#
+# Copy to .github/workflows/locin-check.yml and adjust the three marked lines:
+# how your app builds and starts, the pages to visit, and the locales.
+#
+# It builds and starts the app, runs `npx locinai check`, uploads the report and
+# screenshots as the `locin-check` artifact, and keeps ONE pull request comment
+# up to date with report.md (found by the <!-- locin-check-report --> marker).
+name: Localization check
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+  pull-requests: write # to post/update the PR comment
+
+jobs:
+  locin-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      # Optional: regenerate the en-XA / ar-XB pseudo-locales so new strings are covered.
+      # Your app must accept them as locales (e.g. add them to supportedLngs in dev/CI).
+      - run: npx --yes locinai pseudo --rtl
+
+      # (1) Build and start your app. Any command that serves it on a port works.
+      - name: Build and start the app
+        run: |
+          npm run build
+          npm run start -- --port 3000 > app.log 2>&1 &
+          npx --yes wait-on http://localhost:3000 --timeout 120000
+
+      # Playwright is loaded from your project at run time; it is not a CLI dependency.
+      - name: Install Playwright Chromium
+        run: |
+          npm install --no-save playwright
+          npx playwright install --with-deps chromium
+
+      # (2) Pages and (3) locales. --locale-param tells the CLI how your app picks a
+      # locale: query:lng (?lng=de, the default), path-prefix (/de/...), cookie:NAME, header.
+      - name: Run locin check
+        id: check
+        continue-on-error: true
+        run: >
+          npx --yes locinai check
+          --url http://localhost:3000
+          --pages /,/pricing,/settings
+          --locales de,ja,ar,en-XA,ar-XB
+          --locale-param query:lng
+          --viewport 1280x800,390x844
+          --fail-on error
+          --ci
+
+      - name: Upload report and screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: locin-check
+          path: locin-check
+          retention-days: 14
+          if-no-files-found: ignore
+
+      - name: Post or update the PR comment
+        if: always() && hashFiles('locin-check/report.md') != ''
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const marker = '<!-- locin-check-report -->';
+            const run = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
+            const body = fs.readFileSync('locin-check/report.md', 'utf8') +
+              `\nScreenshots and \`report.json\`: the **locin-check** artifact of [this run](${run}).\n`;
+            const { owner, repo } = context.repo;
+            const issue_number = context.issue.number;
+            const comments = await github.paginate(github.rest.issues.listComments, { owner, repo, issue_number, per_page: 100 });
+            const previous = comments.find((c) => c.user?.type === 'Bot' && c.body?.includes(marker));
+            if (previous) {
+              await github.rest.issues.updateComment({ owner, repo, comment_id: previous.id, body });
+            } else {
+              await github.rest.issues.createComment({ owner, repo, issue_number, body });
+            }
+
+      # Fail the job after the artifact and comment are in place.
+      - name: Fail on findings
+        if: steps.check.outcome == 'failure'
+        run: exit 1

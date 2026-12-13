@@ -1,0 +1,15 @@
+{
+  "nav": { "home": "Startseite", "pricing": "Preise" },
+  "hero": {
+    "title": "In jeder Sprache ausliefern",
+    "intro": "Translate your app and prove that every screen still works before you release it.",
+    "cta": "Jetzt kostenlos registrieren",
+    "save": "Änderungen speichern",
+    "status": "Ihre Testphase endet in {{days}} Tagen"
+  },
+  "pricing": {
+    "title": "Tarife für Teams jeder Größe",
+    "plan": "Professioneller Tarif mit unbegrenzten Projekten",
+    "table": "Alle Funktionen direkt nebeneinander vergleichen"
+  }
+}

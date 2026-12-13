@@ -1,0 +1,16 @@
+{
+  "nav": { "home": "Home", "pricing": "Pricing" },
+  "hero": {
+    "title": "Ship in every language",
+    "intro": "Translate your app and prove that every screen still works before you release it.",
+    "cta": "Sign up free",
+    "save": "Save changes",
+    "status": "Your trial ends in {{days}} days"
+  },
+  "checkout": { "shipping_title": "Shipping address" },
+  "pricing": {
+    "title": "Plans for teams of every size",
+    "plan": "Professional plan with unlimited projects",
+    "table": "Compare every feature side by side"
+  }
+}

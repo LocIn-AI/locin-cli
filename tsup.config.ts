@@ -13,4 +13,6 @@ export default defineConfig({
   shims: false,
   dts: false,
   treeshake: true,
+  // Loaded at run time from the user's project by `locin check`, never bundled.
+  external: ['playwright', 'playwright-core', '@playwright/test'],
 });

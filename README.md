@@ -1,8 +1,8 @@
 # locin
 
-> The LocIn CLI scans your codebase for translatable strings, sets up i18next, and syncs translations with the LocIn platform.
+> The LocIn CLI scans your codebase for translatable strings, sets up i18next, syncs translations with the LocIn platform, and checks that the localized app still works.
 
-`locin` detects untranslated strings, scaffolds i18next, extracts keys into locale resource files, and uploads, translates, exports, and validates translations against the LocIn backend at `https://api.locin.dev`.
+`locin` detects untranslated strings, scaffolds i18next, extracts keys into locale resource files, and uploads, translates, exports, and validates translations against the LocIn backend at `https://api.locin.dev`. `locin pseudo` and `locin check` then prove the result on screen: pseudo-locales to stress the layout before any translation exists, and a visual check of the running app in every locale.
 
 ## Requirements
 
@@ -68,6 +68,8 @@ locin <command> --token <jwt-or-lk_key>
 | `export` | Export files from the API and sync locale files. |
 | `validate` | Validate translations: coverage, placeholders, HTML, length. |
 | `agent` | Let your own coding agent translate (prepare/submit); no credits charged. |
+| `pseudo` | Write pseudo-locales (`en-XA`, `ar-XB`) from your source locale files. Offline, free. |
+| `check` | Visual localization QA of a running web app: screenshots and layout/text checks per locale. |
 | `completion` | Generate shell completion. |
 
 ### `flow`
@@ -167,6 +169,97 @@ locin agent submit out.json --model claude-opus-4-5 --agent claude-code
 
 Both use the project from `--project-id`, `.locin-cli.json` or `LOCIN_PROJECT_ID`, and work with `--json`/`--ci` (one JSON result on stdout). `prepare` needs an API key with the `projects:read` scope, `submit` needs `translate`.
 
+### `pseudo`
+
+Writes pseudo-locales from the source locale files the CLI already uses (`localeOutputPath` in `.locin-cli.json`, default `locales/en/translation.json`). No API call, no account, works offline.
+
+```bash
+locin pseudo              # locales/en-XA/translation.json
+locin pseudo --rtl        # also locales/ar-XB/translation.json
+```
+
+```text
+en:     "Hello {{name}}, you have <b>{count}</b> items"
+en-XA:  "[Ĥéļļö {{name}}, ýöû ĥåṽé <b>{count}</b> îţéɱš ~~~~~~ ~~]"
+ar-XB:  the same text wrapped in right-to-left overrides, so it renders mirrored
+```
+
+- `en-XA` (accent): accented letters, about 40% longer, wrapped in `[ ]`. Text that stays plain English on screen was never externalized; a cut-off `]` shows truncation; `] [` in the middle of a sentence shows concatenated strings.
+- `ar-XB` (rtl): each run of text is wrapped in a right-to-left override (`U+202E`), so Latin text renders mirrored, the way a right-to-left language would. Use it with `dir="rtl"` to test a mirrored layout without an Arabic translation.
+- Placeholders are kept exactly, found with the same rules the LocIn backend uses for agent translation: i18next `{{name}}`, ICU `{count}` and `{d, date, short}`, printf `%s %1$s`, Ruby `%{name}`, Laravel `:name`, HTML tags. ICU `plural`/`select` structure stays intact; only the text inside the branches changes. HTML entities and `$t(...)` nesting are kept too.
+- Running it again gives the same files (already pseudo-localized strings are left as they are).
+
+Flags:
+
+- `--languages <codes>` — pseudo-locale codes (default `en-XA`). Codes ending in `-XB` (or right-to-left languages) get the rtl variant.
+- `--rtl` — add `ar-XB`.
+- `--out <dir>` — write under this folder instead of next to the source locale.
+- `--expand <n>` — growth as a fraction (default `0.4`).
+- `--file <path>` — source file, if not the configured one. Every `.json` file in its folder is used (one per namespace), or just the file for an `en.json` layout.
+
+Your app must accept the codes as locales (for i18next, add them to `supportedLngs` in development/CI). Then run `locin check --locales en-XA,ar-XB`.
+
+### `check`
+
+Opens your running web app in Chromium for every page × locale × viewport, takes a full-page screenshot, and checks what a text-level check can't see:
+
+| Check | Severity | What it flags |
+| --- | --- | --- |
+| `text-clipped` | error | Text wider or taller than an `overflow: hidden`/`clip` box (a fixed-width button that cuts "Änderungen speichern"). |
+| `text-overflow` | error | Text spilling out of its box (`overflow: visible`, e.g. a fixed-width button). |
+| `text-truncated` | warning | `text-overflow: ellipsis` or `line-clamp` that actually hides text. |
+| `viewport-overflow` | error | Elements sticking out of the viewport horizontally (or a page that scrolls sideways). |
+| `raw-key` | error | i18n keys and placeholders on screen: `checkout.shipping_title`, `{{var}}`, `%s`, `%{name}`, `⟦0⟧`, `{count, plural, ...}`, `[missing ...]`, `$t(...)`. |
+| `untranslated` | warning | Visible text identical to the source-locale render of the same page (short tokens, numbers, URLs and `--ignore-text` words are skipped). In `en-XA`/`ar-XB` it means the text was never externalized. |
+| `rtl-dir` | error | A right-to-left locale whose page is not `dir="rtl"` (or the reverse). |
+| `lang-mismatch` | warning | `<html lang>` missing or not matching the locale. |
+| `page-load` | error | The page did not load (HTTP 4xx/5xx, timeout). |
+
+```bash
+npm install --save-dev playwright && npx playwright install chromium   # once
+
+locin check --url http://localhost:3000 --pages /,/pricing --locales de,ja,ar,en-XA
+```
+
+Output, in `locin-check/` by default:
+
+- `report.json` — every finding with `page`, `locale`, `viewport`, `url`, `selector`, `text`, `rect`, `severity`, `message`, `screenshot` and `highlight` paths, plus a summary and the list of renders.
+- `report.md` — a summary table per locale and one line per finding, ready to paste as a PR comment.
+- `shots/<page>.<locale>.<viewport>.png` — full-page screenshots; `shots/highlights/<id>.png` — the area around each finding with a red box.
+
+Exits `1` when a finding is at or above `--fail-on` (default `error`), `0` otherwise, and `3` for a bad argument or when Playwright/Chromium is missing (the message prints the install command).
+
+Flags:
+
+- `--url <base>` — required. The running app, e.g. `http://localhost:3000`.
+- `--pages /,/pricing` and/or `--pages-file pages.txt` — paths to visit (one per line, `#` comments). Default `/`.
+- `--locales de,ja,ar,en-XA` — default: `sourceLanguage` + `targetLanguages` from `.locin-cli.json`. The source locale is always rendered first, as the baseline for `untranslated`.
+- `--source-locale <code>` — default `sourceLanguage` from the config, or `en`.
+- `--locale-param` — how the app picks a locale: `query:lng` (default, `?lng=de`), `path-prefix` (`/de/pricing`), `cookie:NAME` (e.g. `cookie:NEXT_LOCALE`), `header` (`Accept-Language`), or `none`. The browser locale is set to the locale in every mode.
+- `--viewport 1280x800,390x844` — default `1280x800`.
+- `--auth-state storage.json` — a Playwright storage state (cookies, localStorage) for pages behind a login.
+- `--out <dir>` — default `locin-check`. Earlier reports and shots there are replaced.
+- `--fail-on error|warning` — default `error`.
+- `--ignore <css,...>` — skip elements matching these selectors. Elements with `data-locin-ignore`, `translate="no"`, `.notranslate` or inside `code`/`pre`/`kbd`/`samp` are exempt from the text checks (layout checks still apply, except for `--ignore`/`data-locin-ignore`).
+- `--ignore-text Brand,Words` — words that stay the same in every language (brand and product names).
+- `--wait-for <css>` — wait for this selector after load (e.g. `body[data-ready]`); `--wait <ms>` — extra settle time; `--timeout <s>` — per page (default `30`).
+- `--no-scroll` — do not scroll through the page before checking (by default it scrolls to the bottom and back, so lazy and on-scroll content renders).
+- `--no-highlights` — skip the cropped highlight images.
+
+With `--json`/`--ci` the final JSON result holds `passed`, the summary, the report paths and every finding.
+
+#### Limits
+
+- Web apps only, and the app must be running (locally or a preview URL). It does not build or start it.
+- The checks are heuristics. A design that truncates on purpose shows up as `text-truncated` (a warning for that reason); a page that teaches i18n may show `{{placeholders}}` on purpose. Mark those with `data-locin-ignore` or `--ignore`.
+- `untranslated` compares rendered text with the source render of the same page, so it needs the source locale to render and works best when both renders show the same content (no random or time-based copy).
+- Content that only appears on hover, in closed menus or dialogs, or after a user action is not checked. Scroll-driven animations are checked in the state they have after the scroll pass.
+- One browser engine (Chromium). Font fallback and line breaking can differ in Safari and Firefox.
+
+### GitHub Action
+
+[`examples/github-action-check.yml`](examples/github-action-check.yml) builds and starts the app, runs `npx locinai check`, uploads `locin-check/` as an artifact, and posts one PR comment with `report.md` that it updates on every push (it finds its comment by the `<!-- locin-check-report -->` marker). The job fails after the comment and the artifact are in place. Pull requests from forks get a read-only token, so the comment step needs `pull_request_target` or a separate workflow there.
+
 ### `completion`
 
 Generate shell completion:
@@ -229,6 +322,10 @@ locin export --languages fr,de
 
 # 5. Validate coverage
 locin validate --languages fr,de --min-coverage 95
+
+# 6. Prove it on screen (app running on :3000)
+locin pseudo --rtl
+locin check --url http://localhost:3000 --pages /,/pricing --locales fr,de,en-XA,ar-XB
 ```
 
 ## CI/CD examples
@@ -249,9 +346,9 @@ locin validate --languages tr,de,fr --min-coverage 95 --ci
 | Code | Meaning |
 | --- | --- |
 | `0` | Success. |
-| `1` | General error: a failed translation job (`translate --wait`), a failed `flow` step, rejected translations (`agent submit`), a network or API error. |
+| `1` | General error: a failed translation job (`translate --wait`), a failed `flow` step, rejected translations (`agent submit`), findings at or above `--fail-on` (`check`), a network or API error. |
 | `2` | Authentication failure. |
-| `3` | Validation failed (`validate`, or `flow` when `validate` is its only failed step), or a missing or invalid argument. |
+| `3` | Validation failed (`validate`, or `flow` when `validate` is its only failed step), a missing or invalid argument, or `check` without Playwright/Chromium installed. |
 
 With `--json` or `--ci`, stdout holds exactly one JSON result, `{ "ok": ..., "command": ..., "data"/"error": ... }`, and `ok` is `false` whenever the exit code is not `0`.
 
@@ -266,6 +363,8 @@ With `--json` or `--ci`, stdout holds exactly one JSON result, `{ "ok": ..., "co
 npm install
 npm test   # builds dist/, then runs vitest (no network: the API is mocked)
 ```
+
+The `check` browser tests run when Playwright's Chromium is installed (`npx playwright install chromium`) and are skipped otherwise.
 
 ## License
 

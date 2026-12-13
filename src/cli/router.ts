@@ -15,6 +15,8 @@ import { authCommand } from '../commands/auth';
 import { completionCommand } from '../commands/completion';
 import { validateCommand } from '../commands/validate';
 import { agentCommand } from '../commands/agent';
+import { pseudoCommand } from '../commands/pseudo';
+import { checkCommand } from '../commands/check';
 
 export async function routeCommand(
   command: string,
@@ -67,6 +69,12 @@ export async function routeCommand(
 
     case 'agent':
       return agentCommand(args, repoRoot);
+
+    case 'pseudo':
+      return pseudoCommand(args, repoRoot);
+
+    case 'check':
+      return checkCommand(args, repoRoot);
 
     case 'completion':
     case 'completions':

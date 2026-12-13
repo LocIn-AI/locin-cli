@@ -11,8 +11,8 @@
     "cli",
     "locin"
   ],
-  "homepage": "https://locin.dev",
-  "license": "UNLICENSED",
+  "homepage": "https://github.com/LocIn-AI/locin-cli#readme",
+  "license": "MIT",
   "private": false,
   "author": "hamitarsln",
   "type": "commonjs",
@@ -68,5 +68,12 @@
     "playwright": {
       "optional": true
     }
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/LocIn-AI/locin-cli.git"
+  },
+  "bugs": {
+    "url": "https://github.com/LocIn-AI/locin-cli/issues"
   }
 }

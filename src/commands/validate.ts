@@ -6,6 +6,9 @@ import { readCliConfig } from '../services/fs/config';
 import { isJsonMode, logHuman, logError, outputJson, type CliResult } from '../cli/output';
 import { EXIT_SUCCESS, EXIT_VALIDATION } from '../cli/exitCodes';
 
+/** "1 error", "2 errors". */
+const count = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
 // ─── Types ───
 
 type ValidationIssue = {
@@ -334,8 +337,8 @@ export async function validateCommand(args: ParsedArgs = {}, repoRoot = process.
         `  ${statusIcon} ${pc.bold(lang)} — ${coverageColor(`${coverage}%`)} coverage`,
         `(${targetKeyCount}/${sourceKeyCount} keys)`,
       ];
-      if (errorCount > 0) parts.push(pc.red(`${errorCount} errors`));
-      if (warningCount > 0) parts.push(pc.yellow(`${warningCount} warnings`));
+      if (errorCount > 0) parts.push(pc.red(count(errorCount, 'error')));
+      if (warningCount > 0) parts.push(pc.yellow(count(warningCount, 'warning')));
       logHuman(parts.join('  '));
     }
   }
@@ -368,7 +371,7 @@ export async function validateCommand(args: ParsedArgs = {}, repoRoot = process.
         logHuman(`    ${pc.red('✗')} [${issue.language}] ${issue.message}`);
       }
       if (totalErrors > dedupedErrors.length) {
-        logHuman(pc.dim(`    ... and ${totalErrors - dedupedErrors.length} more errors`));
+        logHuman(pc.dim(`    ... and ${count(totalErrors - dedupedErrors.length, 'more error')}`));
       }
     }
   }
@@ -379,7 +382,7 @@ export async function validateCommand(args: ParsedArgs = {}, repoRoot = process.
       logHuman(pc.green(pc.bold('  ✓ Validation passed')));
     } else {
       logHuman(pc.red(pc.bold('  ✗ Validation failed')));
-      if (totalErrors > 0) logHuman(pc.dim(`    ${totalErrors} errors, ${totalWarnings} warnings`));
+      if (totalErrors > 0) logHuman(pc.dim(`    ${count(totalErrors, 'error')}, ${count(totalWarnings, 'warning')}`));
       if (!allAboveThreshold) logHuman(pc.dim(`    Coverage below ${minCoverage}% threshold`));
     }
     logHuman('');

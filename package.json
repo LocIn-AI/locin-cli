@@ -1,6 +1,6 @@
 {
   "name": "locinai",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "LocIn CLI — scan your codebase for translatable strings, set up i18next, and sync translations with the LocIn localization platform.",
   "keywords": [
     "i18n",

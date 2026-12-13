@@ -12,6 +12,26 @@ export type RenderRecord = {
   findings: number;
 };
 
+/** One `--gif` flipbook: a page × viewport cycling through `locales`. */
+export type GifRecord = {
+  page: string;
+  viewport: string;
+  /** Relative to the output folder, e.g. `gifs/index-1280x800.gif`. */
+  file: string;
+  /** The locales shown, one frame each, in order. */
+  locales: string[];
+  /** Locales left out by the 8-frame cap. */
+  omittedLocales: string[];
+  width: number;
+  height: number;
+  bytes: number;
+  /** Top of the viewport-high window shown, in CSS pixels from the top of the page. */
+  cropTop: number;
+  /** Finding boxes drawn, and finding boxes that fall outside the window. */
+  boxes: number;
+  boxesOutsideFrame: number;
+};
+
 export type CheckReport = {
   tool: 'locin check';
   version: string;
@@ -27,6 +47,8 @@ export type CheckReport = {
   summary: ReturnType<typeof summarize>;
   renders: RenderRecord[];
   findings: Finding[];
+  /** Present with `--gif`. */
+  gifs?: GifRecord[];
 };
 
 const CHECK_LABELS: Record<CheckName, string> = {
@@ -61,6 +83,26 @@ const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 export const REPORT_MARKER = '<!-- locin-check-report -->';
 
 /**
+ * The `--gif` flipbooks with findings, as images. Relative links work in the artifact
+ * and in a local preview; the GitHub Action example rewrites them to published URLs,
+ * or to plain paths when the GIFs only live in the artifact.
+ */
+function flipbookLines(report: CheckReport): string[] {
+  if (!report.gifs?.length) return [];
+  const lines = ['### Flipbooks', ''];
+  const hasFindings = (g: GifRecord) => report.findings.some((f) => f.page === g.page && f.viewport === g.viewport);
+  for (const g of report.gifs.filter(hasFindings)) {
+    lines.push(`**${md(g.page)}** · ${g.viewport} · ${g.locales.map(code).join(' → ')}`);
+    lines.push('');
+    lines.push(`![${md(`${g.page} ${g.viewport}: ${g.locales.join(', ')}`)}](${g.file})`);
+    lines.push('');
+  }
+  const clean = report.gifs.filter((g) => !hasFindings(g));
+  if (clean.length) lines.push(`No findings: ${clean.map((g) => code(g.file)).join(', ')}`, '');
+  return lines;
+}
+
+/**
  * A compact Markdown report, ready to paste as a PR comment: a headline, one row
  * per locale, then one line per finding (at most `maxFindings`).
  */
@@ -86,6 +128,7 @@ export function renderMarkdown(report: CheckReport, maxFindings = 60): string {
     lines.push(`| ${cells.join(' | ')} |`);
   }
   lines.push('');
+  lines.push(...flipbookLines(report));
 
   if (report.findings.length === 0) {
     lines.push('No findings.');

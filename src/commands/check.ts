@@ -16,6 +16,7 @@ import {
 import { isMissingBrowserError, loadChromium, BROWSER_INSTALL_HINT, PlaywrightMissingError } from '../services/check/playwright';
 import { runCheck, type CheckRunOptions } from '../services/check/run';
 import type { Severity } from '../services/check/analyze';
+import { GIF_DEFAULT_WIDTH, GIF_MAX_WIDTH, GIF_MIN_WIDTH } from '../services/check/gif';
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
@@ -68,6 +69,14 @@ async function resolveOptions(args: ParsedArgs, repoRoot: string): Promise<Omit<
   const waitMs = Number(str(args.wait) ?? 0);
   if (!Number.isFinite(waitMs) || waitMs < 0) throw new OptionError('--wait must be milliseconds (>= 0)');
 
+  // --gif turns flipbooks on; --gif-width alone implies it. --no-gif wins.
+  const gifWidthRaw = str(args['gif-width']);
+  const gifOn = args.gif !== false && args.gif !== 'false' && (Boolean(args.gif) || gifWidthRaw != null);
+  const gifWidth = Number(gifWidthRaw ?? GIF_DEFAULT_WIDTH);
+  if (gifOn && (!Number.isInteger(gifWidth) || gifWidth < GIF_MIN_WIDTH || gifWidth > GIF_MAX_WIDTH)) {
+    throw new OptionError(`--gif-width must be a whole number of pixels from ${GIF_MIN_WIDTH} to ${GIF_MAX_WIDTH}`);
+  }
+
   return {
     baseUrl,
     pages,
@@ -87,6 +96,7 @@ async function resolveOptions(args: ParsedArgs, repoRoot: string): Promise<Omit<
     // minimist turns --no-highlights into highlights: false
     highlights: args.highlights !== false,
     scroll: args.scroll !== false,
+    gif: gifOn ? { width: gifWidth } : null,
   };
 }
 
@@ -151,6 +161,7 @@ export async function checkCommand(args: ParsedArgs = {}, repoRoot = process.cwd
     renders: report.renders.length,
     summary,
     findings: report.findings,
+    ...(report.gifs ? { gifs: report.gifs.map((g) => path.join(outRel, g.file)) } : {}),
   };
 
   if (!json) {
@@ -162,6 +173,7 @@ export async function checkCommand(args: ParsedArgs = {}, repoRoot = process.cwd
     const headline = `${plural(summary.errors, 'error')}, ${plural(summary.warnings, 'warning')} in ${plural(report.renders.length, 'render')}`;
     logHuman(report.passed ? pc.green(pc.bold(`  ✓ ${headline}`)) : pc.red(pc.bold(`  ✗ ${headline}`)));
     logHuman(pc.dim(`  Report: ${data.reportMd} (and report.json, screenshots in ${path.join(outRel, 'shots')})`));
+    if (report.gifs?.length) logHuman(pc.dim(`  GIFs: ${path.join(outRel, 'gifs')} (${plural(report.gifs.length, 'flipbook')})`));
     logHuman('');
   }
 

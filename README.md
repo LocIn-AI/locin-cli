@@ -227,6 +227,7 @@ Output, in `locin-check/` by default:
 - `report.json` — every finding with `page`, `locale`, `viewport`, `url`, `selector`, `text`, `rect`, `severity`, `message`, `screenshot` and `highlight` paths, plus a summary and the list of renders.
 - `report.md` — a summary table per locale and one line per finding, ready to paste as a PR comment.
 - `shots/<page>.<locale>.<viewport>.png` — full-page screenshots; `shots/highlights/<id>.png` — the area around each finding with a red box.
+- With `--gif`: `gifs/<page>-<viewport>.gif` — one flipbook per page and viewport (see below).
 
 Exits `1` when a finding is at or above `--fail-on` (default `error`), `0` otherwise, and `3` for a bad argument or when Playwright/Chromium is missing (the message prints the install command).
 
@@ -246,8 +247,24 @@ Flags:
 - `--wait-for <css>` — wait for this selector after load (e.g. `body[data-ready]`); `--wait <ms>` — extra settle time; `--timeout <s>` — per page (default `30`).
 - `--no-scroll` — do not scroll through the page before checking (by default it scrolls to the bottom and back, so lazy and on-scroll content renders).
 - `--no-highlights` — skip the cropped highlight images.
+- `--gif` — also write a GIF flipbook per page × viewport. Off by default. `--gif-width <px>` — frame width, default `800` (`160`–`2000`; implies `--gif`).
 
-With `--json`/`--ci` the final JSON result holds `passed`, the summary, the report paths and every finding.
+With `--json`/`--ci` the final JSON result holds `passed`, the summary, the report paths and every finding (and `gifs`, the GIF paths, with `--gif`).
+
+#### GIF flipbooks (`--gif`)
+
+One animated GIF per page × viewport that cycles through the locales (source first, e.g. `en → de → ja → ar → en-XA`), every finding boxed in red and the locale code in a keycap label in the bottom-left corner. One GIF shows the problem in a PR comment, a Slack message or a post.
+
+```bash
+locin check --url http://localhost:3000 --pages /,/pricing --locales de,ja,ar,en-XA --gif
+```
+
+- Frames are the top of the page at viewport height (`1280x800` → `800x500`), the same window in every locale so they line up. When findings sit lower on the page and the top shows fewer of them, the window moves down to show the most boxes (`cropTop` in `report.json`).
+- Width is `--gif-width` (default `800`) and never more than the viewport, so a `390x844` phone GIF stays `390x844`. A GIF over 3 MB is re-encoded narrower, down to 320 px.
+- At most 8 frames: the source locale, then the locales with the most findings on that page. Left-out locales are listed as `omittedLocales`.
+- 1.2 s per frame, loops forever, up to 256 colors per frame (the red and the label colors are kept exact).
+- `report.json` lists each GIF under `gifs` (`file`, `locales`, `width`, `height`, `bytes`, `boxes`, `boxesOutsideFrame`); `report.md` shows the GIFs of pages with findings as images, linked relative to `locin-check/`, above the finding list.
+- Encoded with [gifenc](https://github.com/mattdesl/gifenc) (MIT). Screenshots are decoded in-process; there is no native dependency.
 
 #### Limits
 
@@ -291,6 +308,8 @@ Locale folders use the store codes (`de-DE`, `ja`, `ar-SA` for the App Store; `d
 - A missing file leaves that field as it is; an empty file clears it. A field over the store limit is rejected with its length, and the command stops there (exit `3`).
 
 Both run without a `package.json` (from an iOS or Android app folder), resolve paths from the current folder, use the project from `--project-id`, `.locin-cli.json` or `LOCIN_PROJECT_ID`, and work with `--json`/`--ci`. `pull` needs an API key with the `export` scope, `push` needs `projects:read` and `projects:write`, and the project role must allow editing.
+
+It runs `locin check --gif`. A PR comment cannot show files from an artifact, so by default the comment names each GIF and the GIFs are in the **locin-check** artifact. To show them inline, opt in: set `PUBLISH_GIFS: 'true'` in the workflow and give the job `contents: write`. It then commits the GIFs to a `locin-check-assets` orphan branch (under `pr-<number>/<commit>/`, never merged, separate from your code) and links them from the comment as `https://github.com/<owner>/<repo>/raw/locin-check-assets/...` URLs. On a private repository those images only load for people signed in with access to it. Delete old folders or the branch when it grows; nothing else reads it. Fork PRs cannot push, so they fall back to the artifact.
 
 ### `completion`
 

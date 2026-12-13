@@ -11,6 +11,8 @@ import type { Browser, Page } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { loadChromium } from '../src/services/check/playwright';
 import { scanPage, type PageScan } from '../src/services/check/pageScript';
+import { decodePng } from '../src/services/check/png';
+import { readGif } from './helpers/images';
 
 const CLI = path.resolve(__dirname, '../dist/index.js');
 const FIXTURE_APP = path.resolve(__dirname, 'fixtures/check-app');
@@ -224,6 +226,36 @@ describeBrowser('locin pseudo + locin check (built CLI, fixture app)', () => {
     const md = fs.readFileSync(path.join(dir, 'locin-check/report.md'), 'utf8');
     expect(md).toContain('## LocIn check failed');
     expect(md).toContain('| `de` |');
+  }, 120_000);
+
+  it('--gif writes one decodable flipbook per page × viewport with red boxes, linked from both reports', async () => {
+    const r = await runCli(
+      ['check', '--url', url, '--pages', '/,/pricing', '--locales', 'de,ar,en-XA', '--viewport', '1280x800,390x844', '--wait-for', 'body[data-ready]', '--out', 'gif', '--gif', '--json'],
+      dir,
+    );
+    expect(r.code).toBe(1);
+    const out = JSON.parse(r.stdout);
+    expect(out.data.gifs).toEqual(['gif/gifs/index-1280x800.gif', 'gif/gifs/pricing-1280x800.gif', 'gif/gifs/index-390x844.gif', 'gif/gifs/pricing-390x844.gif']);
+    const report = JSON.parse(fs.readFileSync(path.join(dir, 'gif/report.json'), 'utf8'));
+    expect(report.gifs).toHaveLength(4);
+
+    const desktop = report.gifs.find((g: { file: string }) => g.file === 'gifs/index-1280x800.gif');
+    expect(desktop).toMatchObject({ page: '/', viewport: '1280x800', locales: ['en', 'de', 'ar', 'en-XA'], width: 800, height: 500, cropTop: 0 });
+    expect(desktop.boxes).toBeGreaterThan(5);
+    const info = readGif(fs.readFileSync(path.join(dir, 'gif', desktop.file)));
+    expect(info).toMatchObject({ width: 800, height: 500, loop: 0 });
+    expect(info.frames.map((f) => f.delayMs)).toEqual([1200, 1200, 1200, 1200]);
+    for (const g of report.gifs) expect(g.bytes).toBeLessThan(3 * 1024 * 1024);
+
+    const mobile = report.gifs.find((g: { file: string }) => g.file === 'gifs/index-390x844.gif');
+    expect(mobile).toMatchObject({ width: 390, height: 844 }); // never upscaled
+
+    const md = fs.readFileSync(path.join(dir, 'gif/report.md'), 'utf8');
+    expect(md).toContain('![/ 1280x800: en, de, ar, en-XA](gifs/index-1280x800.gif)');
+
+    // The screenshots the frames come from decode with the CLI's own PNG reader.
+    const shot = decodePng(fs.readFileSync(path.join(dir, 'gif', report.renders[0].screenshot)));
+    expect(shot.width).toBe(1280);
   }, 120_000);
 
   it('passes with exit 0 on the source locale with --fail-on error at desktop width', async () => {

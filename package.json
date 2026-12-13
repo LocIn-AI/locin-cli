@@ -1,6 +1,6 @@
 {
   "name": "locinai",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "description": "LocIn CLI — scan your codebase for translatable strings, set up i18next, and sync translations with the LocIn localization platform.",
   "keywords": [
     "i18n",
@@ -36,14 +36,16 @@
     "dev": "tsup --watch",
     "start": "node dist/index.js",
     "start:build": "npm run build && npm run start",
-    "prepublishOnly": "npm run build"
+    "prepublishOnly": "npm run build",
+    "test": "npm run build && vitest run"
   },
   "devDependencies": {
     "@types/adm-zip": "^0.5.7",
     "@types/minimist": "^1.2.5",
     "@types/node": "^25.0.9",
     "tsup": "^8.5.1",
-    "typescript": "^5.9.3"
+    "typescript": "^5.9.3",
+    "vitest": "^4.1.12"
   },
   "dependencies": {
     "@clack/prompts": "^0.11.0",

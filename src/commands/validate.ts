@@ -3,8 +3,8 @@ import * as fs from 'node:fs';
 import pc from 'picocolors';
 import type { ParsedArgs } from '../cli/types';
 import { readCliConfig } from '../services/fs/config';
-import { isJsonMode, logHuman, logError, outputJson, type CliResult } from '../cli/output';
-import { EXIT_SUCCESS, EXIT_VALIDATION } from '../cli/exitCodes';
+import { isJsonMode, logHuman, logError, CommandFailure } from '../cli/output';
+import { EXIT_VALIDATION } from '../cli/exitCodes';
 
 /** "1 error", "2 errors". */
 const count = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
@@ -12,7 +12,7 @@ const count = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 // ─── Types ───
 
 type ValidationIssue = {
-  type: 'missing_key' | 'empty_value' | 'placeholder_mismatch' | 'html_mismatch' | 'untranslated' | 'length_anomaly';
+  type: 'missing_key' | 'invalid_file' | 'empty_value' | 'placeholder_mismatch' | 'html_mismatch' | 'untranslated' | 'length_anomaly';
   severity: 'error' | 'warning';
   language: string;
   key: string;
@@ -210,9 +210,7 @@ export async function validateCommand(args: ParsedArgs = {}, repoRoot = process.
   const localeOutputPath = cliConfig?.localeOutputPath;
   if (!localeOutputPath) {
     logError(pc.red('No localeOutputPath configured. Run: locin init'));
-    if (json) outputJson({ ok: false, command: 'validate', error: 'No localeOutputPath configured' } satisfies CliResult);
-    process.exitCode = EXIT_VALIDATION;
-    return;
+    return new CommandFailure(EXIT_VALIDATION, 'No localeOutputPath configured');
   }
 
   const sourceLang = cliConfig?.sourceLanguage ?? 'en';
@@ -221,17 +219,13 @@ export async function validateCommand(args: ParsedArgs = {}, repoRoot = process.
   if (!fs.existsSync(sourceFilePath)) {
     logError(pc.red(`Source translation file not found: ${localeOutputPath}`));
     logError(pc.dim('Run: locin extract'));
-    if (json) outputJson({ ok: false, command: 'validate', error: `Source file not found: ${localeOutputPath}` } satisfies CliResult);
-    process.exitCode = EXIT_VALIDATION;
-    return;
+    return new CommandFailure(EXIT_VALIDATION, `Source file not found: ${localeOutputPath}`);
   }
 
   const sourceJson = readJsonFile(sourceFilePath);
   if (!sourceJson) {
     logError(pc.red(`Failed to parse source translation file: ${localeOutputPath}`));
-    if (json) outputJson({ ok: false, command: 'validate', error: `Failed to parse: ${localeOutputPath}` } satisfies CliResult);
-    process.exitCode = EXIT_VALIDATION;
-    return;
+    return new CommandFailure(EXIT_VALIDATION, `Failed to parse: ${localeOutputPath}`);
   }
 
   const sourceFlat = flattenJson(sourceJson);
@@ -263,9 +257,7 @@ export async function validateCommand(args: ParsedArgs = {}, repoRoot = process.
 
   if (targetLanguages.length === 0) {
     logError(pc.red('No target languages found. Pass --languages tr,de,fr or configure targetLanguages in .locin-cli.json'));
-    if (json) outputJson({ ok: false, command: 'validate', error: 'No target languages found' } satisfies CliResult);
-    process.exitCode = EXIT_VALIDATION;
-    return;
+    return new CommandFailure(EXIT_VALIDATION, 'No target languages found');
   }
 
   // Parse min-coverage threshold
@@ -313,6 +305,14 @@ export async function validateCommand(args: ParsedArgs = {}, repoRoot = process.
 
     const targetJson = readJsonFile(targetFilePath);
     if (!targetJson) {
+      allIssues.push({
+        type: 'invalid_file',
+        severity: 'error',
+        language: lang,
+        key: '',
+        message: `Translation file for ${lang} is not valid JSON: ${path.relative(root, targetFilePath)}`,
+      });
+      languageResults.push({ code: lang, keyCount: 0, coverage: 0, errors: 1, warnings: 0 });
       if (!json) logHuman(`  ${pc.red('✗')} ${pc.bold(lang)} — failed to parse translation file`);
       continue;
     }
@@ -396,9 +396,10 @@ export async function validateCommand(args: ParsedArgs = {}, repoRoot = process.
     passed,
   };
 
-  if (json) {
-    outputJson({ ok: passed, command: 'validate', data: result } satisfies CliResult);
-  }
-
-  process.exitCode = passed ? EXIT_SUCCESS : EXIT_VALIDATION;
+  if (passed) return result;
+  const reasons = [
+    totalErrors > 0 ? count(totalErrors, 'error') : '',
+    allAboveThreshold ? '' : `coverage below ${minCoverage}%`,
+  ].filter(Boolean);
+  return new CommandFailure(EXIT_VALIDATION, `Validation failed: ${reasons.join(', ')}`, result);
 }

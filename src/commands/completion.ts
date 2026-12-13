@@ -2,7 +2,7 @@ import { logHuman, logError } from '../cli/output';
 
 const COMMANDS = [
   'help', 'flow', 'init', 'scan', 'analyze', 'extract',
-  'auth', 'project', 'projects', 'upload', 'translate', 'export', 'validate', 'completion', 'completions',
+  'auth', 'project', 'projects', 'upload', 'translate', 'export', 'validate', 'agent', 'completion', 'completions',
 ];
 
 const GLOBAL_FLAGS = [

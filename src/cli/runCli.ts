@@ -9,18 +9,23 @@ import { runWithLoadingBar } from './loadingBar';
 import { findProjectRoot, resolveScopedWorkspaceRoot } from '../services/fs/project';
 import { toErrorMessage } from '../utils/errors';
 import { EXIT_SUCCESS, EXIT_ERROR, EXIT_AUTH_FAILURE, EXIT_VALIDATION } from './exitCodes';
-import { setJsonMode, isJsonMode, outputJson, logError, logHuman, type CliResult } from './output';
+import { setJsonMode, outputJson, logError, logHuman, resolveOutcome, CommandFailure, type CliResult } from './output';
 import { enableDebug, debugLog } from './debug';
 
 function shouldShowLoader(command: string) {
   const normalized = String(command || '').toLowerCase();
   if (['help', '--help', '-h'].includes(normalized)) return false;
-  if (['upload', 'export', 'auth', 'analyze', 'flow', 'translate', 'projects', 'project'].includes(normalized)) return false;
+  if (['upload', 'export', 'auth', 'analyze', 'flow', 'translate', 'projects', 'project', 'agent'].includes(normalized)) return false;
   return true;
 }
 
 function requiresProjectRoot(command: string) {
   return !['help', '--help', '-h'].includes(command);
+}
+
+/** `agent` is run by coding agents in any repo: it uses the project root when there is one, without prompts. */
+function projectRootIsOptional(command: string) {
+  return command === 'agent';
 }
 
 function isCiMode(args: Record<string, unknown>): boolean {
@@ -79,7 +84,8 @@ export async function runCli(argv = process.argv.slice(2)) {
   }
   debugLog('cli', 'parsed argv', { argv, ci, json, debug: Boolean(args.debug) });
 
-  if (!json) {
+  // `agent` prints machine-readable output to stdout, so no banner there.
+  if (!json && String(args._?.[0] ?? '') !== 'agent') {
     intro(pc.cyan('locin'));
   }
 
@@ -97,14 +103,19 @@ export async function runCli(argv = process.argv.slice(2)) {
     let workspaceRoot = repoRoot;
     if (requiresProjectRoot(command)) {
       const project = await findProjectRoot(repoRoot);
+      if (!project && projectRootIsOptional(command)) {
+        return routeCommand(command, commandArgs, repoRoot, workspaceRoot);
+      }
       if (!project) {
         logError(pc.red('No package.json found in current directory or parent directories.'));
         logError(pc.dim('Run this command inside a project with package.json (searched up to 5 levels up).'));
-        return undefined;
+        return new CommandFailure(EXIT_ERROR, 'No package.json found in current directory or parent directories.');
       }
 
       let useTraversedScope = false;
-      if (project.traversed) {
+      if (project.traversed && projectRootIsOptional(command)) {
+        useTraversedScope = false;
+      } else if (project.traversed) {
         const relStart = path.relative(project.repoRoot, project.startDir) || '.';
         const canPrompt = !ci && !json && process.stdin.isTTY;
         if (canPrompt) {
@@ -114,11 +125,11 @@ export async function runCli(argv = process.argv.slice(2)) {
           });
           if (isCancel(accepted)) {
             logError(pc.yellow('Cancelled.'));
-            return undefined;
+            return new CommandFailure(EXIT_ERROR, 'Cancelled.');
           }
           if (!accepted) {
             logError(pc.red('Aborted: no package.json in the current directory.'));
-            return undefined;
+            return new CommandFailure(EXIT_ERROR, 'Aborted: no package.json in the current directory.');
           }
           useTraversedScope = true;
         } else {
@@ -140,7 +151,7 @@ export async function runCli(argv = process.argv.slice(2)) {
         }
       } catch (error) {
         logError(pc.red(`Invalid scope: ${toErrorMessage(error)}`));
-        return undefined;
+        return new CommandFailure(EXIT_VALIDATION, `Invalid scope: ${toErrorMessage(error)}`);
       }
     }
 
@@ -156,19 +167,13 @@ export async function runCli(argv = process.argv.slice(2)) {
     return routeCommand(command, commandArgs, repoRoot, workspaceRoot);
   };
 
-  const isCommandSuccess = (result: unknown) => result !== false;
-
   try {
     if (!interactiveMode) {
       const command = hasCommand ? String(args._?.[0]) : '';
       const result = await execute(command, args);
-      const ok = isCommandSuccess(result);
-      if (json) {
-        outputJson(ok
-          ? ({ ok: true, command, data: result ?? null } satisfies CliResult)
-          : ({ ok: false, command, error: 'Command failed' } satisfies CliResult));
-      }
-      process.exit(ok ? EXIT_SUCCESS : EXIT_ERROR);
+      const outcome = resolveOutcome(command, result);
+      if (json) outputJson(outcome.json);
+      process.exit(outcome.exitCode);
       return;
     }
 
@@ -179,13 +184,12 @@ export async function runCli(argv = process.argv.slice(2)) {
       const iterationArgs = { ...args, _: [] as Array<string | number> };
       const selected = await chooseCommandInteractively(iterationArgs, interactiveRepoRoot);
       const result = await execute(selected.command, iterationArgs);
-      const ok = isCommandSuccess(result);
 
       if (selected.command === 'auth' && result === true) {
         continue;
       }
 
-      process.exit(ok ? EXIT_SUCCESS : EXIT_ERROR);
+      process.exit(resolveOutcome(selected.command, result).exitCode);
       return;
     }
   } catch (error) {

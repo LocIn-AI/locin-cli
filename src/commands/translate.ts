@@ -7,8 +7,8 @@ import { fetchProjectById, translateProjectBatch } from '../services/api/project
 import { pollJobUntilDone } from '../services/api/jobs';
 import { select, multiselect, isCancel, cancel } from '@clack/prompts';
 import { readCliConfig, writeCliConfig } from '../services/fs/config';
-import { isJsonMode, logHuman, logError } from '../cli/output';
-import { EXIT_AUTH_FAILURE, EXIT_VALIDATION } from '../cli/exitCodes';
+import { isJsonMode, logHuman, logError, CommandFailure } from '../cli/output';
+import { EXIT_AUTH_FAILURE, EXIT_ERROR, EXIT_VALIDATION } from '../cli/exitCodes';
 import { TARGET_LANGUAGES } from '../config/languages';
 
 function getStringArg(args: ParsedArgs, ...names: string[]): string | undefined {
@@ -63,7 +63,7 @@ export async function translateCommand(args: ParsedArgs = {}, repoRoot = process
 
         if (!projectId) {
           logError(pc.red('No project specified. Use --project-id <id> or set LOCIN_PROJECT_ID.'));
-          process.exit(EXIT_VALIDATION);
+          return new CommandFailure(EXIT_VALIDATION, 'No project specified. Use --project-id <id> or set LOCIN_PROJECT_ID.');
         }
 
         const project = await fetchProjectById(client, Number(projectId));
@@ -116,7 +116,7 @@ export async function translateCommand(args: ParsedArgs = {}, repoRoot = process
 
         if (!languages || languages.length === 0) {
           logError(pc.red('No target languages specified. Use --languages en,fr,de or set LOCIN_LANGUAGES.'));
-          process.exit(EXIT_VALIDATION);
+          return new CommandFailure(EXIT_VALIDATION, 'No target languages specified. Use --languages en,fr,de or set LOCIN_LANGUAGES.');
         }
 
         cfg.targetLanguages = languages;
@@ -143,7 +143,7 @@ export async function translateCommand(args: ParsedArgs = {}, repoRoot = process
 
           if (job.status === 'failed') {
             logError(pc.red(`Translation job failed: ${JSON.stringify(job)}`));
-            return { projectId, languages, fileNames, status: 'failed', job };
+            return new CommandFailure(EXIT_ERROR, `Translation job ${jobId} failed`, { projectId, languages, fileNames, status: 'failed', job });
           }
 
           logHuman(pc.green(`Translation completed for project ${projectId}.`));
@@ -155,8 +155,9 @@ export async function translateCommand(args: ParsedArgs = {}, repoRoot = process
     );
   } catch (error) {
     if (error instanceof DeviceAuthorizationError) {
-      logError(pc.red(error.code === 'auth_failed' && error.message ? error.message : 'Authentication failed. Run: locin auth login'));
-      process.exit(EXIT_AUTH_FAILURE);
+      const message = error.code === 'auth_failed' && error.message ? error.message : 'Authentication failed. Run: locin auth login';
+      logError(pc.red(message));
+      return new CommandFailure(EXIT_AUTH_FAILURE, message);
     }
     logError(pc.red(`Translate failed: ${toErrorMessage(error)}`));
     throw error;

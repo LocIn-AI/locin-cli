@@ -27,6 +27,7 @@ Commands:
   translate      Start translation batch for a project
   export         Export files from API and sync locale files
   validate       Validate translations (coverage, placeholders, HTML, length)
+  agent          Translate with your own coding agent's model (prepare/submit), no credits
 
 Global Flags:
   --version, -V         Show CLI version
@@ -80,6 +81,16 @@ Validate Flags:
   --min-coverage <n>    Minimum coverage % to pass (default: 100)
   --languages <codes>   Languages to validate (default: from config or auto-detect)
 
+Agent Command (your agent translates, LocIn checks; no credits charged):
+  locin agent prepare --languages de,fr [--files common] [--limit 100] [--all]
+                        Prints strings to translate as JSON (masked placeholders, tone, glossary)
+  locin agent submit <file.json | -> [--model <id>] [--agent <name>]
+                        Sends { "translations": [{ stringId, language, text }] } (or a bare array)
+                        from a file or stdin; exits 1 if any translation is rejected
+  --all                 Also return strings that already have translations (prepare)
+  --limit <n>           Items per prepare call (default 100, max 200)
+  --session <id>        Session ID from prepare (default: "sessionId" in the input file)
+
 Other Flags:
   --reset               Used with init (reset existing config to defaults)
   --fix                 Used with analyze (autofix safe findings)
@@ -93,9 +104,11 @@ Other Flags:
 
 Exit Codes:
   0  Success
-  1  General error
+  1  General error, failed translation job (translate --wait), failed flow step,
+     rejected translations (agent submit)
   2  Authentication failure
-  3  Validation / missing required argument
+  3  Validation failed (validate, or flow when validate is the only failed step)
+     or missing required argument
 
 CI/CD Examples:
   # Translate specific languages

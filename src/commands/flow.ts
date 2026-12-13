@@ -12,7 +12,8 @@ import { uploadCommand } from './upload';
 import { translateCommand } from './translate';
 import { exportCommand } from './export';
 import { validateCommand } from './validate';
-import { isJsonMode, logHuman, logError } from '../cli/output';
+import { isJsonMode, logHuman, logError, CommandFailure } from '../cli/output';
+import { EXIT_ERROR, EXIT_VALIDATION } from '../cli/exitCodes';
 import { debugLog } from '../cli/debug';
 
 function hasFlag(args: ParsedArgs, ...names: string[]) {
@@ -34,16 +35,24 @@ function hasCompleteI18nextSetup(detection: {
   );
 }
 
-type StepResult = { ok: true; label: string } | { ok: false; label: string; error: string };
+export type StepResult = { ok: true; label: string } | { ok: false; label: string; error: string };
 
 export async function flowCommand(args: ParsedArgs = {}, repoRoot = process.cwd()) {
   const isTTY = process.stdin.isTTY && !isJsonMode();
   const fullPipeline = hasFlag(args, 'full', 'all');
   const steps: StepResult[] = [];
 
-  function step(label: string, fn: () => Promise<void>): Promise<void> {
+  // A step fails when it throws or when its command returns a CommandFailure.
+  function step(label: string, fn: () => Promise<unknown>): Promise<void> {
     return fn().then(
-      () => { steps.push({ ok: true, label }); },
+      (result) => {
+        if (result instanceof CommandFailure) {
+          steps.push({ ok: false, label, error: result.error });
+          logError(pc.red(`[${label}] failed: ${result.error}`));
+        } else {
+          steps.push({ ok: true, label });
+        }
+      },
       (err) => {
         const msg = toErrorMessage(err);
         steps.push({ ok: false, label, error: msg });
@@ -61,10 +70,9 @@ export async function flowCommand(args: ParsedArgs = {}, repoRoot = process.cwd(
 
     if (!shouldSetup) {
       if (!isTTY) {
-        logHuman(
-          pc.yellow('No i18next config found. Re-run with --yes to scan, bootstrap i18next support, and create locale files.'),
-        );
-        return;
+        const message = 'No i18next config found. Re-run with --yes to scan, bootstrap i18next support, and create locale files.';
+        logHuman(pc.yellow(message));
+        return new CommandFailure(EXIT_VALIDATION, message);
       }
 
       const confirmed = await confirm({
@@ -159,9 +167,7 @@ export async function flowCommand(args: ParsedArgs = {}, repoRoot = process.cwd(
   const wantsUpload = shouldUpload || (isTTY && await askConfirm('Upload extracted locale files to API now?'));
 
   if (wantsUpload && redetected.foundLocaleFiles.length > 0) {
-    await step('upload', async () => {
-      await uploadCommand(args, repoRoot);
-    });
+    await step('upload', () => uploadCommand(args, repoRoot));
   }
 
   const shouldTranslate = fullPipeline || hasFlag(args, 'translate');
@@ -172,9 +178,7 @@ export async function flowCommand(args: ParsedArgs = {}, repoRoot = process.cwd(
     if (fullPipeline && !hasFlag(args, 'wait', 'w')) {
       translateArgs.wait = true;
     }
-    await step('translate', async () => {
-      await translateCommand(translateArgs, repoRoot);
-    });
+    await step('translate', () => translateCommand(translateArgs, repoRoot));
   }
 
   const shouldExport = fullPipeline || hasFlag(args, 'export');
@@ -183,8 +187,10 @@ export async function flowCommand(args: ParsedArgs = {}, repoRoot = process.cwd(
 
   if (wantsExport) {
     await step('export', async () => {
-      await exportCommand(args, repoRoot);
+      const result = await exportCommand(args, repoRoot);
+      if (result instanceof CommandFailure) return result;
       await updateI18nConfig(repoRoot);
+      return result;
     });
   }
 
@@ -194,24 +200,12 @@ export async function flowCommand(args: ParsedArgs = {}, repoRoot = process.cwd(
   const wantsValidate = shouldValidate || (isTTY && exportOk && await askConfirm('Validate translations before shipping?'));
 
   if (wantsValidate) {
-    await step('validate', async () => {
-      await validateCommand(args, repoRoot);
-      // Check if validate set a failure exit code
-      if (process.exitCode && process.exitCode !== 0) {
-        const code = process.exitCode;
-        process.exitCode = 0; // Reset so flow can report properly
-        throw new Error(`Validation failed (exit code ${code})`);
-      }
-    });
+    await step('validate', () => validateCommand(args, repoRoot));
   }
 
   printSummary(steps);
 
-  const failed = steps.filter((s) => !s.ok);
-  if (failed.length > 0) {
-    return { success: false, steps, failedSteps: failed.map((s) => s.label) };
-  }
-  return { success: true, steps };
+  return flowOutcome(steps);
 
   async function askConfirm(message: string): Promise<boolean> {
     if (!isTTY) return false;
@@ -219,6 +213,18 @@ export async function flowCommand(args: ParsedArgs = {}, repoRoot = process.cwd(
     if (isCancel(answer)) onCancel();
     return Boolean(answer);
   }
+}
+
+/**
+ * The flow's result. Any failed step makes the flow fail: exit 3 when validation is the only
+ * failed step (same as `locin validate`), exit 1 otherwise.
+ */
+export function flowOutcome(steps: StepResult[]) {
+  const failed = steps.filter((s) => !s.ok);
+  if (failed.length === 0) return { success: true, steps };
+  const failedSteps = failed.map((s) => s.label);
+  const code = failedSteps.every((label) => label === 'validate') ? EXIT_VALIDATION : EXIT_ERROR;
+  return new CommandFailure(code, `Flow step(s) failed: ${failedSteps.join(', ')}`, { success: false, steps, failedSteps });
 }
 
 function reportFlowDeepScanOutcome(outcome: OfferDeepScanOutcome) {

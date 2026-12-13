@@ -1,4 +1,6 @@
 import type { ParsedArgs } from './types';
+import { CommandFailure } from './output';
+import { EXIT_VALIDATION } from './exitCodes';
 import { helpCommand } from '../commands/help';
 import { scanCommand } from '../commands/scan';
 import { analyzeCommand } from '../commands/analyze';
@@ -12,6 +14,7 @@ import { projectsCommand } from '../commands/projects';
 import { authCommand } from '../commands/auth';
 import { completionCommand } from '../commands/completion';
 import { validateCommand } from '../commands/validate';
+import { agentCommand } from '../commands/agent';
 
 export async function routeCommand(
   command: string,
@@ -62,11 +65,15 @@ export async function routeCommand(
     case 'validate':
       return validateCommand(args, repoRoot);
 
+    case 'agent':
+      return agentCommand(args, repoRoot);
+
     case 'completion':
     case 'completions':
       return completionCommand(args);
 
     default:
-      return helpCommand(`Unknown command: ${command}`);
+      await helpCommand(`Unknown command: ${command}`);
+      return new CommandFailure(EXIT_VALIDATION, `Unknown command: ${command}`);
   }
 }

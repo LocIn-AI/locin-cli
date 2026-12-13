@@ -67,11 +67,12 @@ locin <command> --token <jwt-or-lk_key>
 | `translate` | Start a translation batch for a project. |
 | `export` | Export files from the API and sync locale files. |
 | `validate` | Validate translations: coverage, placeholders, HTML, length. |
+| `agent` | Let your own coding agent translate (prepare/submit); no credits charged. |
 | `completion` | Generate shell completion. |
 
 ### `flow`
 
-Runs the i18n pipeline. Individual step failures do not stop the pipeline.
+Runs the i18n pipeline. Individual step failures do not stop the pipeline, but any failed step makes `flow` exit non-zero (see [Exit codes](#exit-codes)).
 
 - `--full`, `--all` — run the entire pipeline: scan → setup → extract → upload → translate → export → validate.
 
@@ -132,6 +133,39 @@ Validates translations for coverage, placeholders, HTML, and length.
 
 - `--min-coverage <n>` — minimum coverage percent (default `100`).
 - `--languages <codes>` — language codes.
+
+Exits with code `3` when a check fails.
+
+### `agent`
+
+Lets the coding agent you already use (Claude Code, Cursor, ...) translate with its own model. LocIn gives it the strings, the tone, the glossary and the placeholders masked as `⟦0⟧`, `⟦1⟧`..., then checks what comes back (placeholders, ICU plurals, untranslated text, length, glossary) and stores what passes. No translation credits are charged.
+
+```bash
+# 1. Get up to 100 strings that are missing German or French, as JSON on stdout
+locin agent prepare --languages de,fr > batch.json
+
+# 2. The agent translates each item's maskedText into each of its languages and writes:
+#    { "sessionId": "<from batch.json>", "translations": [{ "stringId": 12, "language": "de", "text": "..." }] }
+
+# 3. Send them back (a file, or - for stdin)
+locin agent submit out.json --model claude-opus-4-5 --agent claude-code
+```
+
+`agent prepare`:
+
+- `--languages <codes>` — target languages (or `LOCIN_LANGUAGES`).
+- `--files <names>` — only these files.
+- `--limit <n>` — items per call (default `100`, max `200`). The output's `remaining` says how many are left; run `prepare` again until it is `0`.
+- `--all` — also return strings that already have a translation.
+
+`agent submit <file.json | ->`:
+
+- Reads `{ "translations": [...] }` (with an optional `sessionId`) or a bare array of `{ stringId, language, text }`. `text` may keep the `⟦n⟧` tokens or have the real placeholders back.
+- `--model <id>`, `--agent <name>` — the model and client that translated, stored with the job.
+- `--session <id>` — the `sessionId` from `prepare`, if it is not in the file.
+- Sends at most 200 translations per request. Prints what was stored and every rejected item with the reason, and exits `1` if anything was rejected, so the agent can fix those and submit them again.
+
+Both use the project from `--project-id`, `.locin-cli.json` or `LOCIN_PROJECT_ID`, and work with `--json`/`--ci` (one JSON result on stdout). They need an API key with the `translate` scope.
 
 ### `completion`
 
@@ -215,14 +249,23 @@ locin validate --languages tr,de,fr --min-coverage 95 --ci
 | Code | Meaning |
 | --- | --- |
 | `0` | Success. |
-| `1` | General error. |
+| `1` | General error: a failed translation job (`translate --wait`), a failed `flow` step, rejected translations (`agent submit`), a network or API error. |
 | `2` | Authentication failure. |
-| `3` | Validation error or missing required argument. |
+| `3` | Validation failed (`validate`, or `flow` when `validate` is its only failed step), or a missing or invalid argument. |
+
+With `--json` or `--ci`, stdout holds exactly one JSON result, `{ "ok": ..., "command": ..., "data"/"error": ... }`, and `ok` is `false` whenever the exit code is not `0`.
 
 ## Notes
 
 - Commands run against the nearest parent folder containing a `package.json`.
 - In non-TTY environments, interactive prompts are skipped.
+
+## Development
+
+```bash
+npm install
+npm test   # builds dist/, then runs vitest (no network: the API is mocked)
+```
 
 ## License
 

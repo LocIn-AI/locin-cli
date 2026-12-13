@@ -522,7 +522,7 @@ export async function projectsCommand(args: ParsedArgs = {}, repoRoot = process.
     );
   } catch (error) {
     if (error instanceof DeviceAuthorizationError) {
-      logError(pc.red('Authentication failed. Run: locin auth login'));
+      logError(pc.red(error.code === 'auth_failed' && error.message ? error.message : 'Authentication failed. Run: locin auth login'));
       process.exit(EXIT_AUTH_FAILURE);
     }
 

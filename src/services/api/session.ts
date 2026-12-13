@@ -141,6 +141,18 @@ export async function withAuthenticatedApiClient<T>(
       throw error;
     }
 
+    // An API key (first.session is null) or a non-interactive run (CI) can't be fixed by a
+    // browser login; starting the device flow there just polls for minutes before failing.
+    if (first.session === null || options.interactive === false || process.env.CI) {
+      const status = getHttpStatus(error);
+      throw new DeviceAuthorizationError(
+        'auth_failed',
+        first.session === null
+          ? `The API key was rejected (${status}). Check LOCIN_API_KEY and that the key has the scope this command needs.`
+          : `Authentication failed (${status}). Run "locin auth" on your machine, or set LOCIN_API_KEY in CI.`,
+      );
+    }
+
     try {
       const retried = await authenticateCli(options);
       return await task(retried.client);

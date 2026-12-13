@@ -130,7 +130,7 @@ export async function exportCommand(args: ParsedArgs = {}, repoRoot = process.cw
     return { writtenFiles: result.writtenFiles };
   } catch (error) {
     if (error instanceof DeviceAuthorizationError) {
-      logError(pc.red('Authentication failed. Run: locin auth login'));
+      logError(pc.red(error.code === 'auth_failed' && error.message ? error.message : 'Authentication failed. Run: locin auth login'));
       process.exit(EXIT_AUTH_FAILURE);
     }
     logError(pc.red(`Export failed: ${toErrorMessage(error)}`));

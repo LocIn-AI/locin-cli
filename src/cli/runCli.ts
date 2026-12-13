@@ -15,7 +15,7 @@ import { enableDebug, debugLog } from './debug';
 function shouldShowLoader(command: string) {
   const normalized = String(command || '').toLowerCase();
   if (['help', '--help', '-h'].includes(normalized)) return false;
-  if (['upload', 'export', 'auth', 'analyze', 'flow', 'translate', 'projects', 'project', 'agent', 'check', 'pseudo'].includes(normalized)) return false;
+  if (['upload', 'export', 'auth', 'analyze', 'flow', 'translate', 'projects', 'project', 'agent', 'check', 'pseudo', 'store'].includes(normalized)) return false;
   return true;
 }
 
@@ -24,11 +24,12 @@ function requiresProjectRoot(command: string) {
 }
 
 /**
- * `agent` is run by coding agents in any repo, and `check` only needs a URL: both use
- * the project root when there is one, without prompts.
+ * `agent` is run by coding agents in any repo, `check` only needs a URL, and `store` runs in
+ * iOS/Android app folders without package.json: they use the project root when there is
+ * one, without prompts.
  */
 function projectRootIsOptional(command: string) {
-  return command === 'agent' || command === 'check';
+  return command === 'agent' || command === 'check' || command === 'store';
 }
 
 function isCiMode(args: Record<string, unknown>): boolean {

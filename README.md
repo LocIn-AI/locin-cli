@@ -70,6 +70,7 @@ locin <command> --token <jwt-or-lk_key>
 | `agent` | Let your own coding agent translate (prepare/submit); no credits charged. |
 | `pseudo` | Write pseudo-locales (`en-XA`, `ar-XB`) from your source locale files. Offline, free. |
 | `check` | Visual localization QA of a running web app: screenshots and layout/text checks per locale. |
+| `store` | Pull App Store / Google Play listings as fastlane metadata, or push the source listing (pull/push). |
 | `completion` | Generate shell completion. |
 
 ### `flow`
@@ -259,6 +260,37 @@ With `--json`/`--ci` the final JSON result holds `passed`, the summary, the repo
 ### GitHub Action
 
 [`examples/github-action-check.yml`](examples/github-action-check.yml) builds and starts the app, runs `npx locinai check`, uploads `locin-check/` as an artifact, and posts one PR comment with `report.md` that it updates on every push (it finds its comment by the `<!-- locin-check-report -->` marker). The job fails after the comment and the artifact are in place. Pull requests from forks get a read-only token, so the comment step needs `pull_request_target` or a separate workflow there.
+### `store`
+
+Moves the project's store listings (set up in the app's **Store** tab) in and out of a [fastlane](https://fastlane.tools) `metadata` folder.
+
+```bash
+# Write every market's listing for fastlane deliver (iOS) and supply (Android)
+locin store pull                      # into ./fastlane
+locin store pull --platform ios --out ios/fastlane
+fastlane deliver --skip_binary_upload --skip_screenshots
+
+# Upload the source listing you already keep in fastlane
+locin store push fastlane
+```
+
+`store pull [--platform ios|android] [--out fastlane]` writes:
+
+```
+fastlane/metadata/<apple-locale>/name.txt, subtitle.txt, promotional_text.txt,
+                                 description.txt, keywords.txt, release_notes.txt
+fastlane/metadata/android/<play-locale>/title.txt, short_description.txt, full_description.txt
+```
+
+Locale folders use the store codes (`de-DE`, `ja`, `ar-SA` for the App Store; `de-DE`, `ja-JP`, `ar` for Google Play). Fields with no text get no file, so fastlane leaves what is live alone. Files are overwritten; other files in the folder (screenshots, `review_information/`) are kept. Without `--platform`, both platforms are written.
+
+`store push <fastlane-dir> [--platform ios|android] [--locale <code>]`:
+
+- Takes the fastlane folder, its `metadata` folder, or the app folder that contains `fastlane/`.
+- Uploads one folder per platform: the source locale only. That is `--locale`, else the project's current source listing, else `en` (it matches `en-US`, then any `en-*`). Other locales are not uploaded; make them with **Localize** in the Store tab, then `store pull`.
+- A missing file leaves that field as it is; an empty file clears it. A field over the store limit is rejected with its length, and the command stops there (exit `3`).
+
+Both run without a `package.json` (from an iOS or Android app folder), resolve paths from the current folder, use the project from `--project-id`, `.locin-cli.json` or `LOCIN_PROJECT_ID`, and work with `--json`/`--ci`. `pull` needs an API key with the `export` scope, `push` needs `projects:read` and `projects:write`, and the project role must allow editing.
 
 ### `completion`
 
@@ -348,7 +380,7 @@ locin validate --languages tr,de,fr --min-coverage 95 --ci
 | `0` | Success. |
 | `1` | General error: a failed translation job (`translate --wait`), a failed `flow` step, rejected translations (`agent submit`), findings at or above `--fail-on` (`check`), a network or API error. |
 | `2` | Authentication failure. |
-| `3` | Validation failed (`validate`, or `flow` when `validate` is its only failed step), a missing or invalid argument, or `check` without Playwright/Chromium installed. |
+| `3` | Validation failed (`validate`, or `flow` when `validate` is its only failed step), a missing or invalid argument, `check` without Playwright/Chromium installed, or a request the API refused as invalid (`store`: nothing to export, a field over the store limit). |
 
 With `--json` or `--ci`, stdout holds exactly one JSON result, `{ "ok": ..., "command": ..., "data"/"error": ... }`, and `ok` is `false` whenever the exit code is not `0`.
 

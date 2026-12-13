@@ -30,6 +30,7 @@ Commands:
   agent          Translate with your own coding agent's model (prepare/submit), no credits
   pseudo         Write pseudo-locales (en-XA, ar-XB) from your source locale files, offline
   check          Visual localization QA of a running web app (needs Playwright)
+  store          App Store / Google Play listings as fastlane metadata (pull/push)
 
 Global Flags:
   --version, -V         Show CLI version
@@ -108,6 +109,15 @@ Check Command (visual QA; needs: npm i -D playwright && npx playwright install c
                         text, ellipsis truncation, off-screen elements, raw i18n keys, untranslated
                         text and RTL/lang problems. Writes report.json, report.md and shots/.
                         Exits 1 when a finding is at or above --fail-on
+Store Command (fastlane metadata):
+  locin store pull [--platform ios|android] [--out fastlane]
+                        Writes metadata/<locale>/*.txt (iOS) and metadata/android/<locale>/*.txt
+                        (Android) for every market, ready for fastlane deliver / supply
+  locin store push <fastlane-dir> [--platform ios|android] [--locale <code>]
+                        Uploads the source-locale folder as the project's source listing
+  --platform <p>        Only ios or only android (default: both)
+  --out <path>          Folder to write into (pull, default: fastlane)
+  --locale <code>       Source locale folder to push (default: the project's source, else en)
 
 Other Flags:
   --reset               Used with init (reset existing config to defaults)
@@ -123,7 +133,8 @@ Other Flags:
 Exit Codes:
   0  Success
   1  General error, failed translation job (translate --wait), failed flow step,
-     rejected translations (agent submit), findings at or above --fail-on (check)
+     rejected translations (agent submit), findings at or above --fail-on (check),
+     store pull/push API error
   2  Authentication failure
   3  Validation failed (validate, or flow when validate is the only failed step)
      or missing required argument (also: check without Playwright/Chromium installed)

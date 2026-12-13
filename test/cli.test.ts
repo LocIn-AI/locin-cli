@@ -5,6 +5,7 @@ import * as http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import AdmZip from 'adm-zip';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 const CLI = path.resolve(__dirname, '../dist/index.js');
@@ -57,6 +58,11 @@ beforeAll(async () => {
       requests.push({ method: req.method!, url: req.url!, body, apiKey: req.headers['x-api-key'] as string });
       const handler = routes.get(`${req.method} ${req.url}`);
       const out = handler ? handler(body) : { status: 404, body: { message: `no route ${req.method} ${req.url}` } };
+      if (Buffer.isBuffer(out.body)) {
+        res.writeHead(out.status ?? 200, { 'content-type': 'application/zip' });
+        res.end(out.body);
+        return;
+      }
       res.writeHead(out.status ?? 200, { 'content-type': 'application/json' });
       res.end(JSON.stringify(out.body));
     });
@@ -242,6 +248,84 @@ describe('agent', () => {
   it('exits 3 on an unknown subcommand', async () => {
     const r = await run(['agent', 'translate', '--ci'], fixture({}));
     expect(r.code).toBe(3);
+  });
+});
+
+describe('store', () => {
+  function metadataZip() {
+    const zip = new AdmZip();
+    zip.addFile('metadata/en-US/name.txt', Buffer.from('Pennywise'));
+    zip.addFile('metadata/de-DE/keywords.txt', Buffer.from('haushaltsbuch,ausgaben'));
+    zip.addFile('metadata/android/ja-JP/title.txt', Buffer.from('Pennywise 家計簿'));
+    return zip.toBuffer();
+  }
+
+  it('pull writes the fastlane tree into --out, outside a package.json project', async () => {
+    routes.set('GET /api/v1/projects/9/store-listings/export?format=fastlane', () => ({ body: metadataZip() }));
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'locin-store-'));
+    const r = await run(['store', 'pull', '--out', 'fl', '--json', '--api-base-url', baseUrl], dir, { env: { LOCIN_PROJECT_ID: '9' } });
+    expect(r.code).toBe(0);
+    expect(singleJson(r.stdout).data.writtenFiles).toEqual([
+      'metadata/android/ja-JP/title.txt',
+      'metadata/de-DE/keywords.txt',
+      'metadata/en-US/name.txt',
+    ]);
+    expect(fs.readFileSync(path.join(dir, 'fl/metadata/android/ja-JP/title.txt'), 'utf8')).toBe('Pennywise 家計簿');
+    expect(requests[0]!.apiKey).toBe('lk_test');
+  });
+
+  it('pull --platform android asks for that platform only; an API 404 exits 3 with its message', async () => {
+    routes.set('GET /api/v1/projects/9/store-listings/export?format=fastlane&platform=android', () => ({
+      status: 404,
+      body: { message: 'No store listings to export' },
+    }));
+    const r = await run(['store', 'pull', '--platform', 'android', '--project-id', '9', '--ci', '--api-base-url', baseUrl], fixture({}));
+    expect(r.code).toBe(3);
+    expect(singleJson(r.stdout).error).toBe('Store pull failed: No store listings to export');
+  });
+
+  it('push uploads the source-locale folder of each platform', async () => {
+    routes.set('GET /api/v1/projects/9/store-listings', () => ({
+      body: { limits: {}, listings: [{ platform: 'ios', locale: 'en', isSource: true }, { platform: 'ios', locale: 'de', isSource: false }] },
+    }));
+    routes.set('PUT /api/v1/projects/9/store-listings', (body) => ({ body: { id: 1, platform: body.platform, locale: 'en', isSource: true } }));
+    const dir = fixture({
+      'fastlane/metadata/en-US/name.txt': 'Pennywise\n',
+      'fastlane/metadata/en-US/subtitle.txt': 'Budget without the spreadsheet',
+      'fastlane/metadata/de-DE/name.txt': 'Pennywise DE',
+      'fastlane/metadata/android/en-US/title.txt': 'Pennywise',
+      'fastlane/metadata/android/en-US/short_description.txt': 'Track spending.',
+    });
+    const r = await run(['store', 'push', 'fastlane', '--project-id', '9', '--json', '--api-base-url', baseUrl], dir);
+    expect(r.code).toBe(0);
+    const puts = requests.filter((q) => q.method === 'PUT').map((q) => q.body);
+    expect(puts).toEqual([
+      { platform: 'ios', locale: 'en-US', fields: { name: 'Pennywise', subtitle: 'Budget without the spreadsheet' } },
+      { platform: 'android', locale: 'en-US', fields: { title: 'Pennywise', shortDescription: 'Track spending.' } },
+    ]);
+  });
+
+  it('push exits 3 with the API reason when a field is over the limit', async () => {
+    routes.set('GET /api/v1/projects/9/store-listings', () => ({ body: { limits: {}, listings: [] } }));
+    routes.set('PUT /api/v1/projects/9/store-listings', () => ({
+      status: 400,
+      body: { message: 'Over the store limit: name 41/30', error: 'store_limit_exceeded' },
+    }));
+    const dir = fixture({ 'fastlane/metadata/en-US/name.txt': 'A name that is much too long for the store' });
+    const r = await run(['store', 'push', 'fastlane', '--platform', 'ios', '--project-id', '9', '--ci', '--api-base-url', baseUrl], dir);
+    expect(r.code).toBe(3);
+    expect(singleJson(r.stdout).error).toBe('Store push (ios, en-US) failed: Over the store limit: name 41/30');
+  });
+
+  it('push exits 3 without calling the API when the folder has no metadata', async () => {
+    const r = await run(['store', 'push', 'nowhere', '--project-id', '9', '--ci', '--api-base-url', baseUrl], fixture({}));
+    expect(r.code).toBe(3);
+    expect(requests).toHaveLength(0);
+  });
+
+  it('exits 3 on a bad --platform or subcommand', async () => {
+    expect((await run(['store', 'pull', '--platform', 'web', '--project-id', '9', '--ci'], fixture({}))).code).toBe(3);
+    expect((await run(['store', 'sync', '--ci'], fixture({}))).code).toBe(3);
   });
 });
 

@@ -268,4 +268,17 @@ describe('renderMarkdown', () => {
   it('says so when there is nothing to report', () => {
     expect(renderMarkdown(report([]))).toContain('No findings.');
   });
+
+  it('embeds --gif flipbooks with findings as relative images before the finding list', () => {
+    const gif = (page: string) => ({
+      page, viewport: '1280x800', file: `gifs/${page === '/' ? 'index' : 'pricing'}-1280x800.gif`, locales: ['en', 'de'], omittedLocales: [],
+      width: 800, height: 500, bytes: 1000, cropTop: 0, boxes: 1, boxesOutsideFrame: 0,
+    });
+    const md = renderMarkdown({ ...report([finding(1)]), pages: ['/', '/pricing'], gifs: [gif('/'), gif('/pricing')] });
+    expect(md).toContain('**/** · 1280x800 · `en` → `de`');
+    expect(md).toContain('![/ 1280x800: en, de](gifs/index-1280x800.gif)');
+    expect(md).toContain('No findings: `gifs/pricing-1280x800.gif`');
+    expect(md.indexOf('### Flipbooks')).toBeLessThan(md.indexOf('### Findings'));
+    expect(renderMarkdown(report([finding(1)]))).not.toContain('Flipbooks');
+  });
 });

@@ -4,7 +4,8 @@ import type { BrowserContext, BrowserType, Page } from 'playwright';
 import { analyzeScan, atOrAbove, sourceTextSet, summarize, type DraftFinding, type Finding, type Severity } from './analyze';
 import { buildPageUrl, describeLocaleParam, pageSlug, type LocaleParam, type Viewport } from './options';
 import { scanPage, type PageScan, type Rect } from './pageScript';
-import { renderMarkdown, type CheckReport, type RenderRecord } from './report';
+import { writeFlipbooks } from './gif';
+import { renderMarkdown, type CheckReport, type GifRecord, type RenderRecord } from './report';
 
 export type CheckRunOptions = {
   baseUrl: URL;
@@ -24,6 +25,8 @@ export type CheckRunOptions = {
   highlights: boolean;
   /** Scroll to the bottom and back before checking, so lazy and on-scroll content renders. */
   scroll: boolean;
+  /** Write one GIF flipbook per page × viewport (`--gif`), this many pixels wide at most. */
+  gif: { width: number } | null;
   version: string;
   log: (line: string) => void;
 };
@@ -118,6 +121,7 @@ async function writeHighlights(page: Page, scan: PageScan, items: Array<{ rect: 
 export async function runCheck(chromium: BrowserType, opts: CheckRunOptions): Promise<CheckReport> {
   const shotsDir = path.join(opts.outDir, 'shots');
   fs.rmSync(shotsDir, { recursive: true, force: true });
+  fs.rmSync(path.join(opts.outDir, 'gifs'), { recursive: true, force: true });
   for (const f of ['report.json', 'report.md']) fs.rmSync(path.join(opts.outDir, f), { force: true });
   fs.mkdirSync(path.join(shotsDir, 'highlights'), { recursive: true });
 
@@ -208,6 +212,21 @@ export async function runCheck(chromium: BrowserType, opts: CheckRunOptions): Pr
     await browser.close();
   }
 
+  let gifs: GifRecord[] | undefined;
+  if (opts.gif) {
+    gifs = writeFlipbooks({
+      outDir: opts.outDir,
+      pages: opts.pages,
+      viewports: opts.viewports,
+      locales,
+      sourceLocale: opts.sourceLocale,
+      renders,
+      findings,
+      width: opts.gif.width,
+      log: opts.log,
+    });
+  }
+
   const summary = summarize(findings);
   const passed = !findings.some((f) => atOrAbove(f.severity, opts.failOn));
   const report: CheckReport = {
@@ -225,6 +244,7 @@ export async function runCheck(chromium: BrowserType, opts: CheckRunOptions): Pr
     summary,
     renders,
     findings,
+    ...(gifs ? { gifs } : {}),
   };
   fs.writeFileSync(path.join(opts.outDir, 'report.json'), `${JSON.stringify(report, null, 2)}\n`);
   fs.writeFileSync(path.join(opts.outDir, 'report.md'), renderMarkdown(report));

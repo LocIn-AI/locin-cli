@@ -105,9 +105,11 @@ Check Command (visual QA; needs: npm i -D playwright && npx playwright install c
               [--viewport 1280x800,390x844] [--auth-state storage.json] [--out locin-check]
               [--fail-on error|warning] [--source-locale en] [--ignore <css,...>]
               [--ignore-text Brand,Words] [--wait-for <css>] [--wait <ms>] [--timeout <s>] [--no-highlights] [--no-scroll]
+              [--gif] [--gif-width 800]
                         Screenshots every page × locale × viewport and flags clipped/overflowing
                         text, ellipsis truncation, off-screen elements, raw i18n keys, untranslated
                         text and RTL/lang problems. Writes report.json, report.md and shots/.
+                        --gif adds gifs/<page>-<viewport>.gif: the locales as frames, findings boxed
                         Exits 1 when a finding is at or above --fail-on
 Store Command (fastlane metadata):
   locin store pull [--platform ios|android] [--out fastlane]

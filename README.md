@@ -165,7 +165,7 @@ locin agent submit out.json --model claude-opus-4-5 --agent claude-code
 - `--session <id>` — the `sessionId` from `prepare`, if it is not in the file.
 - Sends at most 200 translations per request. Prints what was stored and every rejected item with the reason, and exits `1` if anything was rejected, so the agent can fix those and submit them again.
 
-Both use the project from `--project-id`, `.locin-cli.json` or `LOCIN_PROJECT_ID`, and work with `--json`/`--ci` (one JSON result on stdout). They need an API key with the `translate` scope.
+Both use the project from `--project-id`, `.locin-cli.json` or `LOCIN_PROJECT_ID`, and work with `--json`/`--ci` (one JSON result on stdout). `prepare` needs an API key with the `projects:read` scope, `submit` needs `translate`.
 
 ### `completion`
 

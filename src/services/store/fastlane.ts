@@ -24,11 +24,15 @@ export const FASTLANE_FILES: Record<StorePlatform, Record<string, string>> = {
 export const STORE_LOCALES: Record<StorePlatform, Record<string, string>> = {
   ios: {
     en: 'en-US', tr: 'tr', es: 'es-ES', fr: 'fr-FR', de: 'de-DE', it: 'it', pt: 'pt-BR',
-    ja: 'ja', ko: 'ko', zh: 'zh-Hans', ar: 'ar-SA', ru: 'ru', nl: 'nl-NL',
+    ja: 'ja', ko: 'ko', zh: 'zh-Hans', 'zh-Hant': 'zh-Hant', ar: 'ar-SA', ru: 'ru', nl: 'nl-NL',
+    pl: 'pl', sv: 'sv', da: 'da', nb: 'no', fi: 'fi', cs: 'cs', uk: 'uk', el: 'el', ro: 'ro', hu: 'hu',
+    he: 'he', hi: 'hi', id: 'id', th: 'th', vi: 'vi', ms: 'ms',
   },
   android: {
     en: 'en-US', tr: 'tr-TR', es: 'es-ES', fr: 'fr-FR', de: 'de-DE', it: 'it-IT', pt: 'pt-BR',
-    ja: 'ja-JP', ko: 'ko-KR', zh: 'zh-CN', ar: 'ar', ru: 'ru-RU', nl: 'nl-NL',
+    ja: 'ja-JP', ko: 'ko-KR', zh: 'zh-CN', 'zh-Hant': 'zh-TW', ar: 'ar', ru: 'ru-RU', nl: 'nl-NL',
+    pl: 'pl-PL', sv: 'sv-SE', da: 'da-DK', nb: 'no-NO', fi: 'fi-FI', cs: 'cs-CZ', uk: 'uk', el: 'el-GR', ro: 'ro', hu: 'hu-HU',
+    he: 'iw-IL', hi: 'hi-IN', id: 'id', th: 'th', vi: 'vi', ms: 'ms',
   },
 };
 
@@ -85,7 +89,7 @@ export function pickSourceDir(dirs: string[], platform: StorePlatform, sourceLoc
   const exact = dirs.find((d) => d.toLowerCase() === wanted.toLowerCase());
   if (exact) return exact;
   const base = baseLanguage(wanted);
-  const mapped = STORE_LOCALES[platform][base];
+  const mapped = STORE_LOCALES[platform][wanted] ?? STORE_LOCALES[platform][base];
   const byMap = mapped ? dirs.find((d) => d.toLowerCase() === mapped.toLowerCase()) : undefined;
   if (byMap) return byMap;
   return dirs.find((d) => baseLanguage(d) === base) ?? null;

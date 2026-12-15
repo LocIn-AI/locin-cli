@@ -71,6 +71,9 @@ locin <command> --token <jwt-or-lk_key>
 | `pseudo` | Write pseudo-locales (`en-XA`, `ar-XB`) from your source locale files. Offline, free. |
 | `check` | Visual localization QA of a running web app: screenshots and layout/text checks per locale. |
 | `store` | Pull App Store / Google Play listings as fastlane metadata, or push the source listing (pull/push). |
+| `improve` | Rewrite existing translations so they read better, by string key. |
+| `style` | Learn your writing style from samples into the tone profile (learn). |
+| `documents` | Translate whole documents: DOCX, Markdown, TXT, TeX, text PDF (translate/list/download). |
 | `completion` | Generate shell completion. |
 
 ### `flow`
@@ -311,6 +314,53 @@ Both run without a `package.json` (from an iOS or Android app folder), resolve p
 
 It runs `locin check --gif`. A PR comment cannot show files from an artifact, so by default the comment names each GIF and the GIFs are in the **locin-check** artifact. To show them inline, opt in: set `PUBLISH_GIFS: 'true'` in the workflow and give the job `contents: write`. It then commits the GIFs to a `locin-check-assets` orphan branch (under `pr-<number>/<commit>/`, never merged, separate from your code) and links them from the comment as `https://github.com/<owner>/<repo>/raw/locin-check-assets/...` URLs. On a private repository those images only load for people signed in with access to it. Delete old folders or the branch when it grows; nothing else reads it. Fork PRs cannot push, so they fall back to the artifact.
 
+### `improve`
+
+Rewrites translations that already exist so they read more naturally, in the project's tone. Placeholders and ICU plurals are checked before anything is saved, and the old text stays in the string's history.
+
+```bash
+locin improve checkout.title nav.home --lang de,fr --wait
+locin improve checkout.title --lang de --instruction "shorter, less formal" --wait
+```
+
+- `<key...>` — full string keys (`checkout.cart.title`). A key that does not exist stops the command (exit `3`) before anything is charged.
+- `--lang <codes>` — languages to improve. Every key × language is one improvement.
+- `--instruction <text>` — what to change, up to 500 characters.
+- `--file <name>` — only the key in this file, when the same key is in several files. Without it, every match is improved.
+- `--wait`, `-w` — poll the job, then print each translation before and after. `--timeout <seconds>` limits the wait.
+
+Without `--wait` it prints the job id and returns. Free accounts get 20 improvements a day; prepaid credits pay one credit per translation that changed. A refused request (daily limit, missing `translate` key scope) exits `2` with the API's message.
+
+### `style`
+
+Learns how you write from your own text and turns it into a tone-profile patch that every translation then follows.
+
+```bash
+locin style learn blog-post.md newsletter.txt          # prints the patch
+locin style learn conversations.json --apply           # ChatGPT or Claude export; saves it
+```
+
+- Files can be `.txt`, `.md`, `.json`, or a ChatGPT / Claude chat export. A chat export is read on your machine: only your own messages are used, code blocks are dropped, and at most 40,000 characters are sent. At least 200 characters are needed.
+- Without `--apply` nothing is saved; the patch is printed (and returned as `data.patch` with `--json`).
+- `--apply` merges the patch into the project's tone profile. Lists in it (`do`, `dont`, `examples`) replace the stored ones.
+
+### `documents`
+
+Translates whole documents: DOCX, Markdown, TXT, plain TeX and text PDFs, up to 5 MB. The layout is kept; a PDF comes back as Markdown.
+
+```bash
+locin documents translate paper.docx --lang de,fr --academic --out translated
+locin documents list
+locin documents download <id> --lang de --out translated
+```
+
+- `translate <file> --lang <codes>` uploads and queues the document and prints its id. With `--wait` or `--out <dir>` it waits for every language and saves `<name>.<lang>.<ext>` into `--out` (default: the current folder). `--timeout <seconds>` limits the wait. If a language fails, the others are still saved and the command exits `1`.
+- `--academic` — formal language; citations, math and references are kept as they are.
+- `list` — the 50 latest documents with their id and per-language progress.
+- `download <id> --lang <code> [--out <dir>]` — one finished translation.
+
+These three commands only talk to the API, so they run in any folder: pass `--project-id` or set `LOCIN_PROJECT_ID` outside a configured project. API keys need the scopes `translate` (improve), `projects:write` (style), and `upload`, `translate`, `jobs:read`, `export` (documents).
+
 ### `completion`
 
 Generate shell completion:
@@ -397,8 +447,8 @@ locin validate --languages tr,de,fr --min-coverage 95 --ci
 | Code | Meaning |
 | --- | --- |
 | `0` | Success. |
-| `1` | General error: a failed translation job (`translate --wait`), a failed `flow` step, rejected translations (`agent submit`), findings at or above `--fail-on` (`check`), a network or API error. |
-| `2` | Authentication failure. |
+| `1` | General error: a failed translation job (`translate --wait`), a failed `flow` step, rejected translations (`agent submit`), findings at or above `--fail-on` (`check`), a failed `improve` job or document translation, a network or API error. |
+| `2` | Authentication failure, or a request the API refused with 403 (`improve`, `style`, `documents`, `store`: plan limit, missing key scope). |
 | `3` | Validation failed (`validate`, or `flow` when `validate` is its only failed step), a missing or invalid argument, `check` without Playwright/Chromium installed, or a request the API refused as invalid (`store`: nothing to export, a field over the store limit). |
 
 With `--json` or `--ci`, stdout holds exactly one JSON result, `{ "ok": ..., "command": ..., "data"/"error": ... }`, and `ok` is `false` whenever the exit code is not `0`.

@@ -31,6 +31,9 @@ Commands:
   pseudo         Write pseudo-locales (en-XA, ar-XB) from your source locale files, offline
   check          Visual localization QA of a running web app (needs Playwright)
   store          App Store / Google Play listings as fastlane metadata (pull/push)
+  improve        Rewrite existing translations so they read better (by string key)
+  style          Learn your writing style from samples into the tone profile (learn)
+  documents      Translate whole documents: DOCX, Markdown, TXT, TeX, text PDF (translate/list/download)
 
 Global Flags:
   --version, -V         Show CLI version
@@ -121,6 +124,27 @@ Store Command (fastlane metadata):
   --out <path>          Folder to write into (pull, default: fastlane)
   --locale <code>       Source locale folder to push (default: the project's source, else en)
 
+Improve Command (rewrites translations that already exist; the old text stays in the history):
+  locin improve <key...> --lang <codes> [--instruction "..."] [--file <name>] [--wait]
+                        Starts one job for every key x language. --wait polls it and prints
+                        what changed. Free plan: 20 improvements a day
+  --instruction <text>  What to change, e.g. "shorter, less formal" (max 500 characters)
+  --file <name>         Only the key in this file, when the same key is in several files
+
+Style Command (learn how you write):
+  locin style learn <files...> [--apply]
+                        Reads .txt/.md/.json files or a ChatGPT / Claude export (your own
+                        messages only, read on this machine) and prints a tone-profile patch
+  --apply               Merge the patch into the project's tone profile
+
+Documents Command (DOCX, Markdown, TXT, plain TeX, text PDF; up to 5 MB):
+  locin documents translate <file> --lang <codes> [--academic] [--wait] [--out <dir>]
+                        Uploads and queues the document. With --wait or --out it waits and
+                        saves <name>.<lang>.<ext> per language (a PDF comes back as Markdown)
+  locin documents list  The 50 latest documents with their id and progress
+  locin documents download <id> --lang <code> [--out <dir>]
+  --academic            Formal language; citations, math and references are kept as they are
+
 Other Flags:
   --reset               Used with init (reset existing config to defaults)
   --fix                 Used with analyze (autofix safe findings)
@@ -136,7 +160,7 @@ Exit Codes:
   0  Success
   1  General error, failed translation job (translate --wait), failed flow step,
      rejected translations (agent submit), findings at or above --fail-on (check),
-     store pull/push API error
+     store pull/push API error, failed improve job or document translation
   2  Authentication failure
   3  Validation failed (validate, or flow when validate is the only failed step)
      or missing required argument (also: check without Playwright/Chromium installed)

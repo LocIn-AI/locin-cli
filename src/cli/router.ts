@@ -18,6 +18,9 @@ import { agentCommand } from '../commands/agent';
 import { pseudoCommand } from '../commands/pseudo';
 import { checkCommand } from '../commands/check';
 import { storeCommand } from '../commands/store';
+import { improveCommand } from '../commands/improve';
+import { styleCommand } from '../commands/style';
+import { documentsCommand } from '../commands/documents';
 
 export async function routeCommand(
   command: string,
@@ -79,6 +82,16 @@ export async function routeCommand(
 
     case 'store':
       return storeCommand(args, repoRoot);
+
+    case 'improve':
+      return improveCommand(args, repoRoot);
+
+    case 'style':
+      return styleCommand(args, repoRoot);
+
+    case 'document':
+    case 'documents':
+      return documentsCommand(args, repoRoot);
 
     case 'completion':
     case 'completions':

@@ -43,7 +43,7 @@ function fixture(files: Record<string, unknown>) {
 }
 
 // ─── Mock LocIn API ───
-type Handler = (body: any) => { status?: number; body: unknown };
+type Handler = (body: any) => { status?: number; body: unknown; headers?: Record<string, string> };
 const routes = new Map<string, Handler>();
 const requests: { method: string; url: string; body: any; apiKey?: string }[] = [];
 let server: http.Server;
@@ -54,12 +54,16 @@ beforeAll(async () => {
     let raw = '';
     req.on('data', (d) => (raw += d));
     req.on('end', () => {
-      const body = raw ? JSON.parse(raw) : undefined;
+      // Multipart uploads are kept as the raw text.
+      let body: any = raw || undefined;
+      try {
+        body = raw ? JSON.parse(raw) : undefined;
+      } catch {}
       requests.push({ method: req.method!, url: req.url!, body, apiKey: req.headers['x-api-key'] as string });
       const handler = routes.get(`${req.method} ${req.url}`);
       const out = handler ? handler(body) : { status: 404, body: { message: `no route ${req.method} ${req.url}` } };
       if (Buffer.isBuffer(out.body)) {
-        res.writeHead(out.status ?? 200, { 'content-type': 'application/zip' });
+        res.writeHead(out.status ?? 200, { 'content-type': 'application/zip', ...out.headers });
         res.end(out.body);
         return;
       }
@@ -326,6 +330,146 @@ describe('store', () => {
   it('exits 3 on a bad --platform or subcommand', async () => {
     expect((await run(['store', 'pull', '--platform', 'web', '--project-id', '9', '--ci'], fixture({}))).code).toBe(3);
     expect((await run(['store', 'sync', '--ci'], fixture({}))).code).toBe(3);
+  });
+});
+
+describe('improve', () => {
+  const strings = (text: string) => ({
+    body: { data: [{ id: 7, key: 'home', fullKey: 'nav.home', fileName: 'common', translations: [{ language: 'de', translatedText: text }] }] },
+  });
+  const args = ['--project-id', '9', '--ci', '--api-base-url'];
+
+  it('resolves keys to ids, starts one job and with --wait reports what changed', async () => {
+    let reads = 0;
+    routes.set('GET /api/v1/projects/9/strings?key=nav.home&limit=100', () => strings(reads++ ? 'Start' : 'Startseite'));
+    routes.set('POST /api/v1/translate/improve/batch', () => ({ status: 201, body: { jobId: 'job-1' } }));
+    routes.set('GET /api/v1/jobs/job-1', () => ({ body: { id: 'job-1', status: 'completed' } }));
+    const r = await run(['improve', 'nav.home', '--lang', 'de', '--instruction', 'shorter', '--wait', ...args, baseUrl], fixture({}));
+    expect(r.code).toBe(0);
+    expect(requests.find((q) => q.method === 'POST')!.body).toEqual({ projectId: 9, stringIds: [7], languages: ['de'], instruction: 'shorter' });
+    expect(singleJson(r.stdout).data).toMatchObject({
+      jobId: 'job-1',
+      status: 'completed',
+      results: [{ key: 'nav.home', language: 'de', previous: 'Startseite', translation: 'Start', changed: true }],
+    });
+  });
+
+  it('exits 3 without starting a job when a key does not exist', async () => {
+    routes.set('GET /api/v1/projects/9/strings?key=nope&limit=100', () => ({ body: { data: [] } }));
+    const r = await run(['improve', 'nope', '--lang', 'de', ...args, baseUrl], fixture({}));
+    expect(r.code).toBe(3);
+    expect(singleJson(r.stdout).error).toBe('No string with key: nope');
+    expect(requests.some((q) => q.method === 'POST')).toBe(false);
+  });
+
+  it('exits 2 with the API message when the free daily limit is reached', async () => {
+    routes.set('GET /api/v1/projects/9/strings?key=nav.home&limit=100', () => strings('Startseite'));
+    routes.set('POST /api/v1/translate/improve/batch', () => ({
+      status: 403,
+      body: { message: 'Free plan includes 20 improvements a day. Upgrade for unlimited.' },
+    }));
+    const r = await run(['improve', 'nav.home', '--lang', 'de', ...args, baseUrl], fixture({}));
+    expect(r.code).toBe(2);
+    expect(singleJson(r.stdout).error).toBe('Improve failed: Free plan includes 20 improvements a day. Upgrade for unlimited.');
+  });
+
+  it('exits 3 without keys or languages', async () => {
+    expect((await run(['improve', '--lang', 'de', '--ci'], fixture({}))).code).toBe(3);
+    expect((await run(['improve', 'nav.home', '--ci'], fixture({}))).code).toBe(3);
+  });
+});
+
+describe('style learn', () => {
+  const mine = 'I keep things short and plain, and I never open with a greeting when one line will do. '.repeat(4);
+  const claudeExport = [
+    { chat_messages: [{ sender: 'human', text: mine }, { sender: 'assistant', text: 'Certainly! Here is a very long and polite assistant answer.' }] },
+  ];
+  const patch = { writing_style: { voice: 'plain and short' }, formality: { level: 'casual' } };
+
+  it('sends only the user messages of a chat export and prints the patch; --apply saves it', async () => {
+    routes.set('POST /api/v1/tone-profile/9/learn-from-writing', (body) => ({ status: 201, body: { patch, analyzedChars: body.text.length } }));
+    routes.set('PATCH /api/v1/tone-profile/9', () => ({ body: {} }));
+    const dir = fixture({ 'conversations.json': claudeExport });
+    const r = await run(['style', 'learn', 'conversations.json', '--apply', '--project-id', '9', '--ci', '--api-base-url', baseUrl], dir);
+    expect(r.code).toBe(0);
+    const sent = requests.find((q) => q.method === 'POST')!.body.text as string;
+    expect(sent).toContain('I keep things short');
+    expect(sent).not.toContain('Certainly');
+    expect(requests.find((q) => q.method === 'PATCH')!.body).toEqual({ profile: patch });
+    expect(singleJson(r.stdout).data).toMatchObject({ patch, applied: true, sources: [{ kind: 'claude', samples: 1 }] });
+  });
+
+  it('does not save without --apply', async () => {
+    routes.set('POST /api/v1/tone-profile/9/learn-from-writing', () => ({ status: 201, body: { patch, analyzedChars: 300 } }));
+    const dir = fixture({ 'me.txt': mine });
+    const r = await run(['style', 'learn', 'me.txt', '--project-id', '9', '--ci', '--api-base-url', baseUrl], dir);
+    expect(r.code).toBe(0);
+    expect(singleJson(r.stdout).data.applied).toBe(false);
+    expect(requests.some((q) => q.method === 'PATCH')).toBe(false);
+  });
+
+  it('exits 3 without calling the API when there is too little writing', async () => {
+    const dir = fixture({ 'me.txt': 'Too short.' });
+    const r = await run(['style', 'learn', 'me.txt', '--project-id', '9', '--ci', '--api-base-url', baseUrl], dir);
+    expect(r.code).toBe(3);
+    expect(requests).toHaveLength(0);
+  });
+});
+
+describe('documents', () => {
+  const doc = (status: string) => ({ id: 'd0c', filename: 'paper.md', academic: true, wordCount: 3, total: 1, jobs: [{ language: 'de', current: 0, status }] });
+  const args = ['--project-id', '9', '--ci', '--api-base-url'];
+
+  it('translate uploads the file, waits and saves each language into --out', async () => {
+    routes.set('POST /api/v1/projects/9/documents', () => ({ status: 202, body: doc('pending') }));
+    routes.set('GET /api/v1/projects/9/documents/d0c', () => ({ body: doc('completed') }));
+    routes.set('GET /api/v1/projects/9/documents/d0c/download/de', () => ({
+      body: Buffer.from('# Hallo Welt'),
+      headers: { 'content-disposition': 'attachment; filename="paper.de.md"' },
+    }));
+    const dir = fixture({ 'paper.md': '# Hello world' });
+    const r = await run(['documents', 'translate', 'paper.md', '--lang', 'de', '--academic', '--out', 'out', ...args, baseUrl], dir);
+    expect(r.code).toBe(0);
+    const upload = requests[0]!.body as string;
+    expect(upload).toContain('filename="paper.md"');
+    expect(upload).toContain('# Hello world');
+    expect(upload).toMatch(/name="languages"\r\n\r\nde\r\n/);
+    expect(upload).toMatch(/name="academic"\r\n\r\ntrue\r\n/);
+    expect(fs.readFileSync(path.join(dir, 'out/paper.de.md'), 'utf8')).toBe('# Hallo Welt');
+    expect(singleJson(r.stdout).data).toMatchObject({ id: 'd0c', status: 'completed' });
+  }, 20_000);
+
+  it('translate without --wait returns the queued document; a failed language exits 1', async () => {
+    routes.set('POST /api/v1/projects/9/documents', () => ({ status: 202, body: doc('pending') }));
+    const dir = fixture({ 'paper.md': '# Hello world' });
+    const started = await run(['documents', 'translate', 'paper.md', '--lang', 'de', ...args, baseUrl], dir);
+    expect(started.code).toBe(0);
+    expect(singleJson(started.stdout).data).toMatchObject({ id: 'd0c', status: 'started' });
+
+    routes.set('POST /api/v1/projects/9/documents', () => ({ status: 202, body: doc('failed') }));
+    const failed = await run(['documents', 'translate', 'paper.md', '--lang', 'de', '--wait', ...args, baseUrl], dir);
+    expect(failed.code).toBe(1);
+    expect(singleJson(failed.stdout).error).toBe('Document translation failed for: de');
+  });
+
+  it('list prints the documents; download saves one language; a server file name cannot leave --out', async () => {
+    routes.set('GET /api/v1/projects/9/documents', () => ({ body: { wordsPerCredit: 250, documents: [doc('completed')] } }));
+    routes.set('GET /api/v1/projects/9/documents/d0c/download/de', () => ({
+      body: Buffer.from('x'),
+      headers: { 'content-disposition': 'attachment; filename="../../evil.md"' },
+    }));
+    const dir = fixture({});
+    const list = await run(['documents', 'list', ...args, baseUrl], dir);
+    expect(singleJson(list.stdout).data.documents[0].id).toBe('d0c');
+    const dl = await run(['documents', 'download', 'd0c', '--lang', 'de', '--out', 'out', ...args, baseUrl], dir);
+    expect(dl.code).toBe(0);
+    expect(fs.existsSync(path.join(dir, 'out/evil.md'))).toBe(true);
+  });
+
+  it('exits 3 on a missing file, language or subcommand', async () => {
+    expect((await run(['documents', 'translate', 'nope.md', '--lang', 'de', '--ci'], fixture({}))).code).toBe(3);
+    expect((await run(['documents', 'download', 'd0c', '--ci'], fixture({}))).code).toBe(3);
+    expect((await run(['documents', 'sync', '--ci'], fixture({}))).code).toBe(3);
   });
 });
 

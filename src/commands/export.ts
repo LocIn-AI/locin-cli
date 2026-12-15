@@ -105,7 +105,7 @@ export async function exportCommand(args: ParsedArgs = {}, repoRoot = process.cw
         if (!languages && isTTY) {
           const pickedLanguages = await multiselect({
             message: 'Select languages to export',
-            options: TARGET_LANGUAGES.map((code) => ({ value: code, label: code })),
+            options: TARGET_LANGUAGES.map((code): { value: string; label: string } => ({ value: code, label: code })),
             required: true,
           });
           if (isCancel(pickedLanguages)) { cancel('Operation cancelled.'); process.exit(0); }

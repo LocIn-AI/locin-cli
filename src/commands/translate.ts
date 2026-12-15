@@ -106,7 +106,7 @@ export async function translateCommand(args: ParsedArgs = {}, repoRoot = process
 
           const pickedLanguages = await multiselect({
             message: 'Select target languages',
-            options: TARGET_LANGUAGES.map((code) => ({ value: code, label: code })),
+            options: TARGET_LANGUAGES.map((code): { value: string; label: string } => ({ value: code, label: code })),
             required: true,
             initialValues: initialTargets,
           });

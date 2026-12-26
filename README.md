@@ -90,11 +90,20 @@ Creates or updates `.locin-cli.json` in the repo root.
 
 ### `analyze`
 
-Detects i18next and scans for untranslated strings.
+Detects i18next and scans for untranslated strings. For vue-i18n, reports detected JSON locale files without modifying the application.
 
 - `--fix` — autofix safe findings.
 - `--deep`, `--deep-scan` — run a server-classified Pass 2 (requires Pro plan + `projectId` + auth).
 - `--accept-cloud-classifier` — grant and persist cloud-classifier consent.
+
+
+#### Existing vue-i18n JSON projects
+
+A project declaring `vue-i18n` in its dependencies or devDependencies (without i18next) can use existing JSON message files named by language, such as `locales/en.json`, `messages/en.json` or `src/i18n/en.json`. Flat keys and nested JSON objects are sent unchanged. Use `locin analyze` to list the detected files; `locin flow` skips i18next scanning, setup and extraction and operates on the existing locales.
+
+The default source language is `en`; pass `--source <lang>` to upload, export, validate or flow to select a different source, or set `sourceLanguage` in `.locin-cli.json`. Only upload persists a source override in the configuration. If several source files match, select one by setting `localeOutputPath` to its path in that config. Upload sends only that source JSON. Export maps the source resource returned by the API to sibling files like `de.json` and `fr.json`, and validation reads the same layout. For mixed projects containing i18next, the existing i18next behavior takes precedence.
+
+This first adapter supports one JSON file per language in the selected locale directory. It does not generate Vue configuration, extract keys from Vue templates, rewrite Vue strings, perform Vue-specific message-syntax validation, or support YAML, inline SFC messages, next-intl or react-intl.
 
 ### `extract`
 

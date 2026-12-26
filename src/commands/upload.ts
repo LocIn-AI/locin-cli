@@ -2,6 +2,7 @@ import * as path from 'node:path';
 import pc from 'picocolors';
 import type { ParsedArgs } from '../cli/types';
 import { detectI18next } from '../services/detect/i18next';
+import { resolveVueLocaleSource, usesVueI18n } from '../services/detect/vueI18n';
 import { withAuthenticatedApiClient } from '../services/api/session';
 import { DeviceAuthorizationError } from '../services/api/auth';
 import { toErrorMessage } from '../utils/errors';
@@ -33,14 +34,14 @@ export async function uploadCommand(args: ParsedArgs = {}, repoRoot = process.cw
   const root = path.resolve(repoRoot);
   try {
     const detection = await detectI18next(root);
-    const localeFiles = detection.foundLocaleFiles;
+    let localeFiles = detection.foundLocaleFiles;
+    const vue = usesVueI18n(detection);
 
-    if (localeFiles.length === 0) {
+    if (!vue && localeFiles.length === 0) {
       logHuman(pc.yellow('No translation files found to upload. Run extract first.'));
       return { uploadedFiles: 0 };
     }
 
-    logHuman(pc.green(`Detected ${localeFiles.length} translation files.`));
 
     const baseUrl = getStringArg(args, 'api-base-url');
     const token = getStringArg(args, 'token');
@@ -69,6 +70,13 @@ export async function uploadCommand(args: ParsedArgs = {}, repoRoot = process.cw
         sourceLanguage = DEFAULT_SOURCE_LANGUAGE;
       }
     }
+
+    if (vue) {
+      // A locale-named JSON file represents one language, not an i18next namespace.
+      // Upload the source file only; importing targets as source would corrupt the translation set.
+      localeFiles = [resolveVueLocaleSource(localeFiles, sourceLanguage, cfg.localeOutputPath)];
+    }
+    logHuman(pc.green(`Detected ${localeFiles.length} translation files.`));
 
     if (sourceLanguage !== cfg.sourceLanguage) {
       cfg.sourceLanguage = sourceLanguage;

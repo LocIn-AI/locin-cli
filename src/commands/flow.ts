@@ -1,7 +1,10 @@
+import * as path from 'node:path';
 import { cancel, confirm, isCancel } from '@clack/prompts';
 import pc from 'picocolors';
 import type { ParsedArgs } from '../cli/types';
 import { detectI18next } from '../services/detect/i18next';
+import { resolveVueLocaleSource, usesVueI18n, vueSourceLanguage } from '../services/detect/vueI18n';
+import { readCliConfig } from '../services/fs/config';
 import { scanRawStringsWithEslint } from '../services/detect/rawStrings';
 import { offerDeepScan, type OfferDeepScanOutcome } from '../services/detect/offerDeepScan';
 import { type DeepScanResult } from '../services/detect/candidates';
@@ -62,10 +65,11 @@ export async function flowCommand(args: ParsedArgs = {}, repoRoot = process.cwd(
   }
 
   const detection = await detectI18next(repoRoot);
+  const vue = usesVueI18n(detection);
   const hasAnyI18nextSignal =
     detection.hasI18nextDependency || detection.hasReactI18nextDependency || detection.foundInitFiles.length > 0;
 
-  if (!hasAnyI18nextSignal) {
+  if (!vue && !hasAnyI18nextSignal) {
     let shouldSetup = hasFlag(args, 'yes', 'y');
 
     if (!shouldSetup) {
@@ -89,76 +93,89 @@ export async function flowCommand(args: ParsedArgs = {}, repoRoot = process.cwd(
     }
   }
 
-  let scanRemainingCount = 0;
-  await step('scan', async () => {
-    const scan = await scanRawStringsWithEslint(repoRoot, { fix: false });
-    scanRemainingCount = scan.issueCount;
-    logHuman(pc.bold(`Raw string scan complete: ${scan.issueCount} potential untranslated strings.`));
-  });
-
-  // ─── Deep scan offer (after Pass 1) ───────────────────────────────────────
-  // Same UX as `analyze`: silently skipped for non-Pro / non-entitled users.
-  // In TTY we prompt; in non-TTY the --deep flag is the gate.
-  // Short-circuit: skip when no raw strings are left to find (flow doesn't
-  // run --fix here, so this is just "Pass 1 found zero"). --deep overrides.
-  const deepFlagSet = hasFlag(args, 'deep', 'deep-scan');
-  if (scanRemainingCount === 0 && !deepFlagSet) {
-    debugLog('deep-scan', 'skipped: remaining raw-string count is 0 and --deep not set');
+  let vueSource: string | undefined;
+  if (vue) {
+    const config = await readCliConfig(repoRoot);
+    const sourceLanguage = vueSourceLanguage(args, config.sourceLanguage);
+    try {
+      vueSource = resolveVueLocaleSource(detection.foundLocaleFiles, sourceLanguage, config.localeOutputPath);
+      logHuman(pc.green(`vue-i18n: using existing source locale ${vueSource}; skipping i18next scan, setup and extraction.`));
+      steps.push({ ok: true, label: 'detect locales' });
+    } catch (error) {
+      return new CommandFailure(EXIT_VALIDATION, toErrorMessage(error));
+    }
   } else {
-    const deepOutcome = await offerDeepScan(repoRoot, {
-      flagSet: deepFlagSet,
-      acceptCloudClassifier: hasFlag(args, 'accept-cloud-classifier'),
-      interactive: isTTY,
-      apiBaseUrl: typeof args['api-base-url'] === 'string' ? (args['api-base-url'] as string) : undefined,
-      apiToken: typeof args.token === 'string' ? (args.token as string) : undefined,
-      onLog: (m) => logHuman(m),
-      onProgress: ({ message }) => logHuman(pc.dim(`  ${message}`)),
+    let scanRemainingCount = 0;
+    await step('scan', async () => {
+      const scan = await scanRawStringsWithEslint(repoRoot, { fix: false });
+      scanRemainingCount = scan.issueCount;
+      logHuman(pc.bold(`Raw string scan complete: ${scan.issueCount} potential untranslated strings.`));
     });
-    reportFlowDeepScanOutcome(deepOutcome);
+
+    // ─── Deep scan offer (after Pass 1) ───────────────────────────────────────
+    // Same UX as `analyze`: silently skipped for non-Pro / non-entitled users.
+    // In TTY we prompt; in non-TTY the --deep flag is the gate.
+    // Short-circuit: skip when no raw strings are left to find (flow doesn't
+    // run --fix here, so this is just "Pass 1 found zero"). --deep overrides.
+    const deepFlagSet = hasFlag(args, 'deep', 'deep-scan');
+    if (scanRemainingCount === 0 && !deepFlagSet) {
+      debugLog('deep-scan', 'skipped: remaining raw-string count is 0 and --deep not set');
+    } else {
+      const deepOutcome = await offerDeepScan(repoRoot, {
+        flagSet: deepFlagSet,
+        acceptCloudClassifier: hasFlag(args, 'accept-cloud-classifier'),
+        interactive: isTTY,
+        apiBaseUrl: typeof args['api-base-url'] === 'string' ? (args['api-base-url'] as string) : undefined,
+        apiToken: typeof args.token === 'string' ? (args.token as string) : undefined,
+        onLog: (m) => logHuman(m),
+        onProgress: ({ message }) => logHuman(pc.dim(`  ${message}`)),
+      });
+      reportFlowDeepScanOutcome(deepOutcome);
+    }
+
+    await step('setup', async () => {
+      const setup = await ensureI18nextSupport(repoRoot);
+      if (setup.packageJsonUpdated) {
+        logHuman(pc.yellow('Updated package.json with i18next dependencies. Run npm install before runtime usage.'));
+      }
+      if (setup.createdFiles.length > 0) {
+        logHuman(pc.green(`Created ${setup.createdFiles.length} i18n support files.`));
+      }
+      if (setup.skippedI18nFile) {
+        logHuman(pc.dim(`Left existing ${setup.skippedI18nFile} untouched (no locin marker — treated as user-owned).`));
+      }
+      if (setup.tsconfigUpdated) {
+        logHuman(pc.green('Enabled resolveJsonModule in tsconfig.json for locale imports.'));
+      }
+      if (setup.tsconfigError) {
+        logHuman(pc.yellow(`Could not update tsconfig.json (${setup.tsconfigError}). Add "resolveJsonModule": true manually.`));
+      }
+      if (setup.entryFileUpdated) {
+        logHuman(pc.green(`Wired i18n init into ${setup.entryFileUpdated}.`));
+      }
+      if (setup.entryFileMissing) {
+        logHuman(
+          pc.yellow(
+            "Could not find an entry file (main.* / index.*) to import i18n. Add `import './i18n';` to your app entry manually, or translations will render as blanks.",
+          ),
+        );
+      }
+
+      const verification = await detectI18next(repoRoot);
+      if (hasCompleteI18nextSetup(verification)) {
+        logHuman(pc.green('i18next setup verified (dependencies + init file).'));
+      } else {
+        logHuman(pc.yellow('i18next setup still looks partial. Verify package.json deps and src/i18n.ts manually.'));
+      }
+    });
+
+    await step('extract', async () => {
+      const extraction = await extractI18nextResources({ repoRoot, useKeyMap: true });
+      logHuman(pc.green(`Generated translation file: ${extraction.outputPath}`));
+    });
   }
 
-  await step('setup', async () => {
-    const setup = await ensureI18nextSupport(repoRoot);
-    if (setup.packageJsonUpdated) {
-      logHuman(pc.yellow('Updated package.json with i18next dependencies. Run npm install before runtime usage.'));
-    }
-    if (setup.createdFiles.length > 0) {
-      logHuman(pc.green(`Created ${setup.createdFiles.length} i18n support files.`));
-    }
-    if (setup.skippedI18nFile) {
-      logHuman(pc.dim(`Left existing ${setup.skippedI18nFile} untouched (no locin marker — treated as user-owned).`));
-    }
-    if (setup.tsconfigUpdated) {
-      logHuman(pc.green('Enabled resolveJsonModule in tsconfig.json for locale imports.'));
-    }
-    if (setup.tsconfigError) {
-      logHuman(pc.yellow(`Could not update tsconfig.json (${setup.tsconfigError}). Add "resolveJsonModule": true manually.`));
-    }
-    if (setup.entryFileUpdated) {
-      logHuman(pc.green(`Wired i18n init into ${setup.entryFileUpdated}.`));
-    }
-    if (setup.entryFileMissing) {
-      logHuman(
-        pc.yellow(
-          "Could not find an entry file (main.* / index.*) to import i18n. Add `import './i18n';` to your app entry manually, or translations will render as blanks.",
-        ),
-      );
-    }
-
-    const verification = await detectI18next(repoRoot);
-    if (hasCompleteI18nextSetup(verification)) {
-      logHuman(pc.green('i18next setup verified (dependencies + init file).'));
-    } else {
-      logHuman(pc.yellow('i18next setup still looks partial. Verify package.json deps and src/i18n.ts manually.'));
-    }
-  });
-
-  await step('extract', async () => {
-    const extraction = await extractI18nextResources({ repoRoot, useKeyMap: true });
-    logHuman(pc.green(`Generated translation file: ${extraction.outputPath}`));
-  });
-
-  const redetected = await detectI18next(repoRoot);
+  const redetected = vue ? detection : await detectI18next(repoRoot);
   if (redetected.foundLocaleFiles.length > 0) {
     logHuman(pc.green(`Detected ${redetected.foundLocaleFiles.length} translation files ready for sync.`));
   }
@@ -175,6 +192,7 @@ export async function flowCommand(args: ParsedArgs = {}, repoRoot = process.cwd(
 
   if (wantsTranslate) {
     const translateArgs = { ...args };
+    if (vueSource) translateArgs.files = path.basename(vueSource);
     if (fullPipeline && !hasFlag(args, 'wait', 'w')) {
       translateArgs.wait = true;
     }
@@ -189,7 +207,7 @@ export async function flowCommand(args: ParsedArgs = {}, repoRoot = process.cwd(
     await step('export', async () => {
       const result = await exportCommand(args, repoRoot);
       if (result instanceof CommandFailure) return result;
-      await updateI18nConfig(repoRoot);
+      if (!vue) await updateI18nConfig(repoRoot);
       return result;
     });
   }

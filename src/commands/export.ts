@@ -119,6 +119,7 @@ export async function exportCommand(args: ParsedArgs = {}, repoRoot = process.cw
 
         return exportProjectAndSync(repoRoot, client, Number(projectId), {
           format: 'json',
+          sourceLanguage: getStringArg(args, 'source', 'source-language'),
           languages,
           fileNames,
         });

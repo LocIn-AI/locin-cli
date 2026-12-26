@@ -3,6 +3,8 @@ import * as fs from 'node:fs';
 import pc from 'picocolors';
 import type { ParsedArgs } from '../cli/types';
 import { readCliConfig } from '../services/fs/config';
+import { detectI18next } from '../services/detect/i18next';
+import { resolveVueLocaleSource, usesVueI18n, vueLocaleCode, vueLocalePath, vueSourceLanguage } from '../services/detect/vueI18n';
 import { isJsonMode, logHuman, logError, CommandFailure } from '../cli/output';
 import { EXIT_VALIDATION } from '../cli/exitCodes';
 
@@ -207,13 +209,23 @@ export async function validateCommand(args: ParsedArgs = {}, repoRoot = process.
   const json = isJsonMode();
 
   // Determine source locale path
-  const localeOutputPath = cliConfig?.localeOutputPath;
+  const detection = await detectI18next(root);
+  const vue = usesVueI18n(detection);
+  const configuredSource = cliConfig?.sourceLanguage ?? 'en';
+  const sourceLang = vue ? vueSourceLanguage(args, configuredSource) : configuredSource;
+  let localeOutputPath = cliConfig?.localeOutputPath;
+  if (vue) {
+    try {
+      localeOutputPath = resolveVueLocaleSource(detection.foundLocaleFiles, sourceLang, localeOutputPath);
+    } catch (error) {
+      return new CommandFailure(EXIT_VALIDATION, error instanceof Error ? error.message : String(error));
+    }
+  }
   if (!localeOutputPath) {
     logError(pc.red('No localeOutputPath configured. Run: locin init'));
     return new CommandFailure(EXIT_VALIDATION, 'No localeOutputPath configured');
   }
 
-  const sourceLang = cliConfig?.sourceLanguage ?? 'en';
   const sourceFilePath = path.resolve(root, localeOutputPath);
 
   if (!fs.existsSync(sourceFilePath)) {
@@ -240,7 +252,11 @@ export async function validateCommand(args: ParsedArgs = {}, repoRoot = process.
     targetLanguages = cliConfig.targetLanguages;
   }
 
-  if (targetLanguages.length === 0) {
+  if (targetLanguages.length === 0 && vue) {
+    targetLanguages = detection.foundLocaleFiles
+      .filter((file) => path.dirname(file) === path.dirname(localeOutputPath) && file !== localeOutputPath)
+      .map((file) => vueLocaleCode(file)!);
+  } else if (targetLanguages.length === 0) {
     // Auto-detect: look for sibling locale directories
     const localeDir = path.dirname(sourceFilePath);
     const parentDir = path.dirname(localeDir);
@@ -282,7 +298,9 @@ export async function validateCommand(args: ParsedArgs = {}, repoRoot = process.
   const languageResults: ValidationResult['languages'] = [];
 
   for (const lang of targetLanguages) {
-    const targetFilePath = path.join(localeParentDir, lang, localeBasename);
+    const targetFilePath = vue
+      ? path.resolve(root, vueLocalePath(localeOutputPath, lang))
+      : path.join(localeParentDir, lang, localeBasename);
 
     if (!fs.existsSync(targetFilePath)) {
       // Entire language file missing

@@ -272,6 +272,8 @@ Both use the project from `--project-id`, `.locin-cli.json` or `LOCIN_PROJECT_ID
 
 ### `pseudo`
 
+[Moving from Lingo.dev CLI v0?](examples/lingo-pseudo) Keep the file check and try a longer checkout label without changing your translations.
+
 Writes pseudo-locales from the source locale files the CLI already uses (`localeOutputPath` in `.locin-cli.json`, default `locales/en/translation.json`). No API call, no account, works offline.
 
 ```bash

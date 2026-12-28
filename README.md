@@ -8,6 +8,25 @@ The button says “Save changes” in English. In German it says “Änderungen 
 
 ## Try the broken page
 
+Open [two buttons in German](https://locin.dev/check-demo/?lng=de). Switch to French. A different button loses its last letters. Choose **Auto** to let both labels fit.
+
+To see the same problem in a report, use an empty folder and Node.js 20 or later. The first command downloads Chromium once. npm may ask to install the packages.
+
+```sh
+npx playwright@1.66.0 install chromium --only-shell
+npx -p playwright@1.66.0 -p locinai@1.6.2 locinai check --url https://locin.dev/check-demo/ --locales fr,de --viewport 390x440
+```
+
+**Exit 1 is expected.** Open `locin-check/report.md` and `locin-check/shots/highlights/`. Look for `#sign-out` in French and `#retry` in German. Now try the flexible version. It should pass.
+
+```sh
+npx -p playwright@1.66.0 -p locinai@1.6.2 locinai check --url "https://locin.dev/check-demo/?width=auto" --locales fr,de --viewport 390x440 --out fixed-check
+```
+
+[How we tested 94 labels](https://locin.dev/blog/french-german-button-width) · [Run it on your app](#check) · [Check pull requests](examples/github-action-check.yml)
+
+### Run the local sample
+
 From a clone of this repo, start the [sample app](test/fixtures/check-app) with Node.js 20 or later.
 
 ```bash
@@ -24,8 +43,6 @@ node dist/index.js check --url http://127.0.0.1:4392 --locales de,ar --viewport 
 ```
 
 The page is broken on purpose. Expect a failed check. Open `demo-check/report.md` and look for the clipped German button, the raw `checkout.shipping_title` key and the missing Arabic text direction. Use a fresh output folder if you want to keep an earlier report.
-
-[Run it on your app](#check) · [Check pull requests](examples/github-action-check.yml)
 
 ## Check translated labels in Cursor or Claude Code
 
@@ -55,7 +72,7 @@ npx skills@1.12.2 sync --agent cursor claude-code
 
 Both methods use project paths under `.agents/skills/` and `.claude/skills/` and update `skills-lock.json`. Sync can also update `.gitignore`. The first visual check may download Chromium. Use sample data because screenshots can include private text.
 
-With the [broken page](#try-the-broken-page) running, open a new chat and try this prompt.
+With the [local sample](#run-the-local-sample) running, open a new chat and try this prompt.
 
 ```text
 /locin-clipping Check http://127.0.0.1:4392/ in German and Arabic against English at 390x540. Switch languages with ?lng=de. Show me the clipped label and its screenshot. Leave the code unchanged.
@@ -66,7 +83,7 @@ Look for `text-clipped` on the German `button.save`. For your app, change the UR
 ## Help improve the checker
 
 - **Have a test case?** [Five domains triggered 15 false alarms](https://locin.dev/blog/translate-poland). Share a made-up string that could be a domain or a translation key in [#19](https://github.com/LocIn-AI/locin-cli/issues/19).
-- **Want a first PR?** Some sites use `/` for English and `/de` for German. [#20](https://github.com/LocIn-AI/locin-cli/issues/20) has a small routing change and a test case.
+- **Use different language paths?** [#23](https://github.com/LocIn-AI/locin-cli/pull/23) tests `/pricing` in English and `/de/pricing` in German. Share a route it should also cover in [#20](https://github.com/LocIn-AI/locin-cli/issues/20).
 
 If this caught a bug before release, [star the repo](https://github.com/LocIn-AI/locin-cli).
 

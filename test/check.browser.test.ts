@@ -93,6 +93,18 @@ describeBrowser('scanPage: text clipped by overflow hidden', () => {
     expect(s.issues).toEqual([]);
   });
 
+  it('measures only visible, non-ignored text nested inside a flex label', async () => {
+    const s = await scanHtml(
+      '<style>button{display:flex;width:150px;white-space:nowrap;overflow:hidden;padding:8px 12px;font:16px Arial}</style>' +
+        '<button id="hidden"><span><b style="opacity:0">Änderungen speichern</b></span></button>' +
+        '<button id="ignored"><span><b class="skip">Änderungen speichern</b></span></button>' +
+        '<button id="fits"><span style="min-width:0">OK<b class="skip">Änderungen speichern</b></span></button>' +
+        '<button id="visible"><span><i style="display:contents"><b>Änderungen speichern</b></i></span></button>',
+      { ignore: ['.skip'] },
+    );
+    expect(s.issues).toMatchObject([{ check: 'text-clipped', selector: '#visible', axis: 'x' }]);
+  });
+
   it('flags text cut vertically by a fixed height', async () => {
     const s = await scanHtml('<div id="d" style="width:120px;height:20px;overflow:hidden">Eine sehr lange Beschreibung, die umbricht</div>');
     expect(s.issues).toMatchObject([{ check: 'text-clipped', axis: 'y' }]);

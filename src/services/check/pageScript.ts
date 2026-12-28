@@ -160,7 +160,15 @@ export function scanPage(options: ScanOptions): PageScan {
           if ((child.textContent ?? '').trim()) nodes.push(child as Text);
         } else if (child.nodeType === 1) {
           const c = child as Element;
-          if (!SKIP_TAGS.has(c.tagName) && (isInlineLevel(c) || (node === el && isFlexLabel(el, c)))) walk(c);
+          if (SKIP_TAGS.has(c.tagName)) continue;
+          if (isInlineLevel(c)) {
+            if (ignored(c)) continue;
+            // A display:contents wrapper has no box of its own to measure.
+            if (style(c).display !== 'contents' && !isVisible(c, c.getBoundingClientRect())) continue;
+            walk(c);
+          } else if (node === el && isFlexLabel(el, c)) {
+            walk(c);
+          }
         }
       }
     };

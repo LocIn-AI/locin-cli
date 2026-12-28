@@ -52,6 +52,31 @@ describeBrowser('scanPage: text clipped by overflow hidden', () => {
     expect(s.issues[0].overflowPx).toBeGreaterThan(20);
   });
 
+  it('reports each button that clips its label, including a span inside a flex button', async () => {
+    const s = await scanHtml(
+      '<style>button{width:150px;white-space:nowrap;overflow:hidden;padding:8px 12px;font:16px Arial}.flex{display:flex}</style>' +
+        '<button id="plain">Änderungen speichern</button>' +
+        '<button id="flex" class="flex"><span>Änderungen speichern</span></button>' +
+        '<button id="fits" class="flex"><span>Speichern</span></button>',
+    );
+    expect(s.issues).toMatchObject([
+      { check: 'text-clipped', selector: '#plain', axis: 'x' },
+      { check: 'text-clipped', selector: '#flex', axis: 'x' },
+    ]);
+  });
+
+  it('leaves hidden, ignored, positioned and independently scrolling flex children out of the label', async () => {
+    const s = await scanHtml(
+      '<style>button{display:inline-flex;position:relative;width:80px;white-space:nowrap;overflow:hidden}</style>' +
+        '<button><span style="opacity:0">Änderungen speichern</span></button>' +
+        '<button><span class="skip">Änderungen speichern</span></button>' +
+        '<button><span style="position:absolute">Änderungen speichern</span></button>' +
+        '<button><span style="overflow:auto">Änderungen speichern</span></button>',
+      { ignore: ['.skip'] },
+    );
+    expect(s.issues).toEqual([]);
+  });
+
   it('flags text cut vertically by a fixed height', async () => {
     const s = await scanHtml('<div id="d" style="width:120px;height:20px;overflow:hidden">Eine sehr lange Beschreibung, die umbricht</div>');
     expect(s.issues).toMatchObject([{ check: 'text-clipped', axis: 'y' }]);

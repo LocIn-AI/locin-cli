@@ -139,7 +139,19 @@ export function scanPage(options: ScanOptions): PageScan {
     return d === 'inline' || d === 'contents';
   };
 
-  /** Text nodes of `el` reachable through inline-level elements only. */
+  // Flex layout turns even an inline label into a block. Only include in-flow
+  // labels that let the button itself handle clipping.
+  const isFlexLabel = (button: Element, child: Element) => {
+    if (button.tagName !== 'BUTTON') return false;
+    const display = style(button).display;
+    if (display !== 'flex' && display !== 'inline-flex') return false;
+    const cs = style(child);
+    return cs.display === 'block' && cs.position !== 'absolute' && cs.position !== 'fixed'
+      && cs.overflowX === 'visible' && cs.overflowY === 'visible'
+      && !ignored(child) && isVisible(child, child.getBoundingClientRect());
+  };
+
+  /** Text nodes of `el` and its inline children or direct flex labels. */
   const inlineTextNodes = (el: Element): Text[] => {
     const nodes: Text[] = [];
     const walk = (node: Element) => {
@@ -148,7 +160,7 @@ export function scanPage(options: ScanOptions): PageScan {
           if ((child.textContent ?? '').trim()) nodes.push(child as Text);
         } else if (child.nodeType === 1) {
           const c = child as Element;
-          if (!SKIP_TAGS.has(c.tagName) && isInlineLevel(c)) walk(c);
+          if (!SKIP_TAGS.has(c.tagName) && (isInlineLevel(c) || (node === el && isFlexLabel(el, c)))) walk(c);
         }
       }
     };
@@ -227,7 +239,7 @@ export function scanPage(options: ScanOptions): PageScan {
       items.push({ id, parent: nearestItem(el), selector: selectorFor(el), ownText: own, text: inner.slice(0, 300), noTranslate, inCode, source: 'text', rect: docRect(r) });
     }
 
-    // ── Layout: only boxes that hold text (directly or through inline children) ──
+    // ── Layout: only boxes that hold text ──
     if (isInlineLevel(el)) continue;
     const box = textBox(el);
     if (!box) continue;

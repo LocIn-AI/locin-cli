@@ -98,6 +98,37 @@ describe('validate', () => {
     expect(out.data.issues[0].type).toBe('placeholder_mismatch');
   });
 
+  it('reports a missing occurrence of an unnumbered printf placeholder without reducing key coverage', async () => {
+    const dir = fixture({
+      ...validateConfig,
+      'locales/en/translation.json': { trip: 'From %s to %s' },
+      'locales/tr/translation.json': { trip: '%s kalkışlı' },
+    });
+    const r = await run(['validate', '--languages', 'tr', '--json'], dir);
+    expect(r.code).toBe(3);
+    expect(singleJson(r.stdout)).toMatchObject({
+      ok: false,
+      data: {
+        languages: [{ code: 'tr', coverage: 100, errors: 1 }],
+        issues: [{
+          type: 'placeholder_mismatch', severity: 'error', key: 'trip',
+          message: 'Placeholder %s from source is missing in tr translation',
+        }],
+      },
+    });
+  });
+
+  it('accepts matching printf counts and ignores escaped and ordinary percentages', async () => {
+    const dir = fixture({
+      ...validateConfig,
+      'locales/en/translation.json': { trip: '{{name}}: %s to %s, %%s, 100% sure' },
+      'locales/de/translation.json': { trip: '{{name}}: %s nach %s, ganz sicher' },
+    });
+    const r = await run(['validate', '--ci'], dir);
+    expect(r.code).toBe(0);
+    expect(singleJson(r.stdout).data.issues).toEqual([]);
+  });
+
   it('--ci exits 0 and prints one ok:true result when everything passes', async () => {
     const dir = fixture({ ...validateConfig, 'locales/de/translation.json': { greeting: 'Hallo {{name}}', title: 'Einstellungen' } });
     const r = await run(['validate', '--ci'], dir);

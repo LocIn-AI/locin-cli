@@ -2,6 +2,7 @@ import * as path from 'node:path';
 import * as fs from 'node:fs';
 import pc from 'picocolors';
 import type { ParsedArgs } from '../cli/types';
+import { extractPlaceholders } from '../services/l10n/placeholders';
 import { readCliConfig } from '../services/fs/config';
 import { isJsonMode, logHuman, logError, CommandFailure } from '../cli/output';
 import { EXIT_VALIDATION } from '../cli/exitCodes';
@@ -51,10 +52,17 @@ function flattenJson(obj: Record<string, unknown>, prefix = ''): Record<string, 
   return result;
 }
 
-/** Extract {{placeholder}} names from a string */
-function extractPlaceholders(text: string): Set<string> {
-  const matches = text.match(/\{\{(\w+)\}\}/g) ?? [];
-  return new Set(matches);
+/** Named placeholders need only be present. Each unnumbered printf token consumes an argument. */
+function placeholderCounts(text: string): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const name of text.match(/\{\{(\w+)\}\}/g) ?? []) counts.set(name, 1);
+  if (text.includes('%')) {
+    for (const token of extractPlaceholders(text)) {
+      if (token.kind !== 'printf' || /^%\d+\$/.test(token.text)) continue;
+      counts.set(token.text, (counts.get(token.text) ?? 0) + 1);
+    }
+  }
+  return counts;
 }
 
 /** Extract HTML-like tags from a string */
@@ -134,12 +142,12 @@ function validateTranslations(
       });
     }
 
-    // Placeholder mismatch — {{name}} in source must exist in translation
-    const sourcePlaceholders = extractPlaceholders(sourceValue);
-    const targetPlaceholders = extractPlaceholders(targetValue);
+    // Placeholder mismatch
+    const sourcePlaceholders = placeholderCounts(sourceValue);
+    const targetPlaceholders = placeholderCounts(targetValue);
     if (sourcePlaceholders.size > 0) {
-      for (const ph of sourcePlaceholders) {
-        if (!targetPlaceholders.has(ph)) {
+      for (const [ph, required] of sourcePlaceholders) {
+        if ((targetPlaceholders.get(ph) ?? 0) < required) {
           issues.push({
             type: 'placeholder_mismatch',
             severity: 'error',
@@ -152,7 +160,7 @@ function validateTranslations(
         }
       }
       // Extra placeholders in target that weren't in source
-      for (const ph of targetPlaceholders) {
+      for (const ph of targetPlaceholders.keys()) {
         if (!sourcePlaceholders.has(ph)) {
           issues.push({
             type: 'placeholder_mismatch',

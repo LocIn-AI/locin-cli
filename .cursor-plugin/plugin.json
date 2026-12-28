@@ -1,6 +1,7 @@
 {
   "name": "locin-cli",
-  "version": "1.0.0",
+  "version": "1.0.1",
+  "logo": "skills/.claude-plugin/icon.png",
   "description": "Check for clipped labels, missing i18next keys and hardcoded UI text. Reproduce layout bugs in Playwright.",
   "author": {
     "name": "LocIn AI"

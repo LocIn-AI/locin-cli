@@ -1,6 +1,7 @@
 {
   "name": "locin",
-  "version": "1.0.0",
+  "displayName": "LocIn local checks",
+  "version": "1.0.1",
   "description": "Check for clipped labels, missing i18next keys and hardcoded UI text. Reproduce layout bugs in Playwright.",
   "author": {
     "name": "LocIn AI"

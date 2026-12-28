@@ -1,0 +1,14 @@
+{
+  "name": "locin-ai",
+  "description": "Six local checks for app translations, from i18next files to browser screenshots.",
+  "owner": {
+    "name": "LocIn AI"
+  },
+  "plugins": [
+    {
+      "name": "locin",
+      "source": "./skills",
+      "description": "Check for clipped labels, missing i18next keys and hardcoded UI text. Reproduce layout bugs in Playwright."
+    }
+  ]
+}

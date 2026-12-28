@@ -80,6 +80,20 @@ With the [local sample](#run-the-local-sample) running, open a new chat and try 
 
 Look for `text-clipped` on the German `button.save`. For your app, change the URL, languages and how the app switches languages.
 
+### Install all six as an editor plugin
+
+**Claude Code.** This installs all six skills for your user and adds the [LocIn marketplace](.claude-plugin/marketplace.json) from this repository. Skip this step if you already copied the skills into your project.
+
+```sh
+claude plugin install locin --marketplace LocIn-AI/locin-cli
+```
+
+In a new session, try the same prompt with `/locin:locin-clipping`. Run `claude plugin details locin@locin-ai` to see what was installed. To remove the plugin, run `claude plugin uninstall locin@locin-ai`. Remove its marketplace with `claude plugin marketplace remove locin-ai`.
+
+**Cursor.** For a one-project install, use the skill command above. If you manage a team plugin catalog, the [Cursor manifest](.cursor-plugin/plugin.json) at the repo root uses the same `skills/` directory.
+
+Both plugins provide instructions only. They add no hooks or MCP servers. Some checks run the CLI or download Chromium when invoked. Review the commands before running them.
+
 ## Help improve the checker
 
 - **Have a test case?** [Five domains triggered 15 false alarms](https://locin.dev/blog/translate-poland). Share a made-up string that could be a domain or a translation key in [#19](https://github.com/LocIn-AI/locin-cli/issues/19).

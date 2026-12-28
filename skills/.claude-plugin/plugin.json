@@ -1,0 +1,19 @@
+{
+  "name": "locin",
+  "version": "1.0.0",
+  "description": "Check for clipped labels, missing i18next keys and hardcoded UI text. Reproduce layout bugs in Playwright.",
+  "author": {
+    "name": "LocIn AI"
+  },
+  "homepage": "https://locin.dev/developers/cli",
+  "repository": "https://github.com/LocIn-AI/locin-cli",
+  "license": "MIT",
+  "keywords": [
+    "i18n",
+    "localization",
+    "i18next",
+    "playwright",
+    "translation-qa"
+  ],
+  "skills": "./"
+}

@@ -53,6 +53,11 @@ describe('detectRawKey', () => {
     ['checkout.shipping_title', 'i18n key'],
     ['common:nav.home', 'i18n key'],
     ['errors.form.required', 'i18n key'],
+    ['status.online', 'i18n key'],
+    ['date.today', 'i18n key'],
+    ['common:shop.online', 'i18n key'],
+    ['errors.form.online', 'i18n key'],
+    ['user_name.best', 'i18n key'],
     ['nav.signIn', 'i18n key'],
     ['Hello {{name}}', 'i18next interpolation'],
     ['{count, plural, one {# item} other {# items}}', 'ICU message'],
@@ -67,6 +72,12 @@ describe('detectRawKey', () => {
   });
 
   it.each([
+    'example.pl',
+    'example.top',
+    'example.today',
+    'example.online',
+    'example.best',
+    'www.my-shop.online',
     'locin.dev',
     'www.example.com',
     'report.pdf',

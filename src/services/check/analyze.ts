@@ -54,6 +54,11 @@ const FILE_OR_DOMAIN_ENDINGS = new Set([
   'csv', 'zip', 'yml', 'yaml', 'xml', 'mp4', 'mp3', 'exe', 'dmg', 'sh', 'py', 'rb', 'go', 'rs', 'java', 'php', 'lock',
 ]);
 
+// These suffixes double as UI words. Only exempt bare hostnames (optionally
+// with www), and prefer a key for common UI groups such as status.online.
+const BARE_DOMAIN = /^(?:www\.)?[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.(?:pl|top|today|online|best)$/i;
+const UI_GROUP = /^(?:status|date|time|nav|sort|filter|errors|common|user)\./i;
+
 const RAW_PATTERNS: Array<{ name: string; re: RegExp }> = [
   { name: 'i18next interpolation', re: /\{\{\s*-?\s*[\w.$-]+\s*\}\}/ },
   { name: 'ICU message', re: /\{\s*[\w.$-]+\s*,\s*(?:plural|select|selectordinal|number|date|time)\b/ },
@@ -72,6 +77,7 @@ function looksLikeDottedKey(text: string): boolean {
   const last = parts[parts.length - 1].toLowerCase();
   // Domains and file names (`locin.dev`, `www.example.com`, `report.pdf`) are not keys.
   if (FILE_OR_DOMAIN_ENDINGS.has(last)) return false;
+  if (BARE_DOMAIN.test(text) && !UI_GROUP.test(text)) return false;
   if (/^v?\d+(\.\d+)+$/.test(m[1])) return false; // versions
   if (parts.some((p) => p === '')) return false;
   return !/^(e\.g|i\.e|etc|vs|approx)$/i.test(m[1]);

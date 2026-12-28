@@ -1,8 +1,38 @@
 # locin
 
-> The LocIn CLI scans your codebase for translatable strings, sets up i18next, syncs translations with the LocIn platform, and checks that the localized app still works.
+The button says “Save changes” in English. In German it says “Änderungen speich”.
 
-`locin` detects untranslated strings, scaffolds i18next, extracts keys into locale resource files, and uploads, translates, exports, and validates translations against the LocIn backend at `https://api.locin.dev`. `locin pseudo` and `locin check` then prove the result on screen: pseudo-locales to stress the layout before any translation exists, and a visual check of the running app in every locale.
+`locin check` opens your app in Chromium, switches languages and marks problems in screenshots. It runs locally without a LocIn account. The CLI can also extract i18next keys and sync translations with [LocIn](https://locin.dev).
+
+![The sample app in English, German and Arabic. The German button clips its label and the shipping heading shows a raw key.](https://raw.githubusercontent.com/LocIn-AI/locin-cli/main/examples/check.gif)
+
+## Try the broken page
+
+From a clone of this repo, start the [sample app](test/fixtures/check-app) with Node.js 20 or later.
+
+```bash
+node test/fixtures/check-app/serve.mjs 4392
+```
+
+In a second terminal at the repo root, build and run the CLI.
+
+```bash
+npm ci
+npx playwright install chromium
+npm run build
+node dist/index.js check --url http://127.0.0.1:4392 --locales de,ar --viewport 390x540 --gif --out demo-check
+```
+
+The page is broken on purpose. Expect a failed check. Open `demo-check/report.md` and look for the clipped German button, the raw `checkout.shipping_title` key and the missing Arabic text direction. Use a fresh output folder if you want to keep an earlier report.
+
+[Run it on your app](#check) · [Check pull requests](examples/github-action-check.yml)
+
+## Help improve the checker
+
+- **Have a test case?** [Five domains triggered 15 false alarms](https://locin.dev/blog/translate-poland). Share a made-up string that could be a domain or a translation key in [#19](https://github.com/LocIn-AI/locin-cli/issues/19).
+- **Want a first PR?** Some sites use `/` for English and `/de` for German. [#20](https://github.com/LocIn-AI/locin-cli/issues/20) has a small routing change and a test case.
+
+If this caught a bug before release, [star the repo](https://github.com/LocIn-AI/locin-cli).
 
 ## Requirements
 

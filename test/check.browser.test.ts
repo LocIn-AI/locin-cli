@@ -57,11 +57,27 @@ describeBrowser('scanPage: text clipped by overflow hidden', () => {
       '<style>button{width:150px;white-space:nowrap;overflow:hidden;padding:8px 12px;font:16px Arial}.flex{display:flex}</style>' +
         '<button id="plain">Änderungen speichern</button>' +
         '<button id="flex" class="flex"><span>Änderungen speichern</span></button>' +
+        '<button id="save" class="flex"><span id="label" style="min-width:0">Änderungen speichern</span></button>' +
         '<button id="fits" class="flex"><span>Speichern</span></button>',
     );
+    expect(s.issues).toHaveLength(3);
     expect(s.issues).toMatchObject([
       { check: 'text-clipped', selector: '#plain', axis: 'x' },
       { check: 'text-clipped', selector: '#flex', axis: 'x' },
+      { check: 'text-clipped', selector: '#save', axis: 'x' },
+    ]);
+  });
+
+  it('keeps independent truncation and overflow findings on flex labels', async () => {
+    const s = await scanHtml(
+      '<style>button{display:flex;width:150px;white-space:nowrap;overflow:hidden;font:16px Arial;text-align:left}</style>' +
+        '<button><span id="ellipsis" style="overflow:hidden;text-overflow:ellipsis">Änderungen speichern</span></button>' +
+        '<button id="other"><span id="short" style="width:10px">OK</span><span>Änderungen speichern</span></button>',
+    );
+    expect(s.issues).toMatchObject([
+      { check: 'text-truncated', selector: '#ellipsis', axis: 'x' },
+      { check: 'text-clipped', selector: '#other', axis: 'x' },
+      { check: 'text-overflow', selector: '#short', axis: 'x' },
     ]);
   });
 

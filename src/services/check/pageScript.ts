@@ -193,6 +193,7 @@ export function scanPage(options: ScanOptions): PageScan {
   const items: TextItem[] = [];
   const issues: LayoutIssue[] = [];
   const itemIds = new Map<Element, number>();
+  const reportedButtons = new Map<Element, { left: number; right: number }>();
   const all = document.body ? Array.from(document.body.querySelectorAll('*')) : [];
 
   const nearestItem = (el: Element) => {
@@ -259,6 +260,7 @@ export function scanPage(options: ScanOptions): PageScan {
     const outBottom = box.bottom - padBottom;
     const clamp = (cs as CSSStyleDeclaration & { webkitLineClamp?: string }).webkitLineClamp;
 
+    const before = issues.length;
     if (cs.textOverflow === 'ellipsis' && tooWide && clipsX && outRight > 1) {
       issues.push({ check: 'text-truncated', selector: selectorFor(el), text: label, rect: docRect(r), overflowPx: round(outRight), axis: 'x' });
     } else if (clamp && clamp !== 'none' && tooTall) {
@@ -268,8 +270,16 @@ export function scanPage(options: ScanOptions): PageScan {
     } else if (tooTall && clipsY && outBottom > 2) {
       issues.push({ check: 'text-clipped', selector: selectorFor(el), text: label, rect: docRect(r), overflowPx: round(outBottom), axis: 'y' });
     } else if (tooWide && cs.overflowX === 'visible' && (box.right > r.right + 1 || box.left < r.left - 1)) {
+      // A shrinking flex label can overflow both itself and the button. Only
+      // suppress it if this label crosses the button's already reported edge.
+      const parent = el.parentElement;
+      const bounds = parent && reportedButtons.get(parent);
+      if (parent && bounds && isFlexLabel(parent, el) && (box.right > bounds.right + 1 || box.left < bounds.left - 1)) continue;
       const out = Math.max(box.right - r.right, r.left - box.left);
       issues.push({ check: 'text-overflow', selector: selectorFor(el), text: label, rect: docRect(r), overflowPx: round(out), axis: 'x' });
+    }
+    if (el.tagName === 'BUTTON' && issues.length > before && issues[before].axis === 'x') {
+      reportedButtons.set(el, clipsX ? { left: padLeft, right: padRight } : r);
     }
   }
 

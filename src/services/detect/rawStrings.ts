@@ -215,17 +215,20 @@ function createPluginEslint(repoRoot: string) {
         },
         plugins: {
           i18next: pluginI18next,
+          internalization: { rules: { 'no-raw-strings': noRawStringsRule } },
         },
         rules: {
           [DETECTION_RULE_ID]: 'warn',
+          [FIX_RULE_ID]: ['warn', { inputLabels: 'preview' }],
         },
       },
     ],
   });
 }
 
-function createFixEslint(repoRoot: string, allowedIssueKeys: string[]) {
-  return new ESLint({
+async function fixFiles(repoRoot: string, files: Set<string>, inputLabelsOnly = false) {
+  if (!files.size) return;
+  const eslint = new ESLint({
     cwd: repoRoot,
     fix: true,
     overrideConfigFile: true,
@@ -251,11 +254,20 @@ function createFixEslint(repoRoot: string, allowedIssueKeys: string[]) {
           },
         },
         rules: {
-          [FIX_RULE_ID]: ['warn', { allowedIssueKeys }],
+          [FIX_RULE_ID]: ['warn', inputLabelsOnly ? { inputLabels: 'fix' } : {}],
         },
       },
     ],
   });
+  const results = await eslint.lintFiles([...files]);
+  await ESLint.outputFixes(results);
+}
+
+function collectIssues(results: ESLint.LintResult[], ruleId: string): RawStringIssue[] {
+  const issues = results.flatMap((result) => result.messages
+    .filter((message) => message.ruleId === ruleId)
+    .map((message) => toIssue(result, message)));
+  return filterByComposedText(filterByDisabledRanges(issues));
 }
 
 export async function scanRawStringsWithEslint(
@@ -269,14 +281,9 @@ export async function scanRawStringsWithEslint(
   const pluginEslint = createPluginEslint(repoRoot);
   const initialResults = await pluginEslint.lintFiles(JS_TS_PATTERNS);
 
-  const rawInitialIssues: RawStringIssue[] = [];
-  for (const result of initialResults) {
-    for (const message of result.messages) {
-      if (message.ruleId !== DETECTION_RULE_ID) continue;
-      rawInitialIssues.push(toIssue(result, message));
-    }
-  }
-  const initialIssues = filterByComposedText(filterByDisabledRanges(rawInitialIssues));
+  const textIssues = collectIssues(initialResults, DETECTION_RULE_ID);
+  const inputIssues = collectIssues(initialResults, FIX_RULE_ID);
+  const initialIssues = [...textIssues, ...inputIssues];
   const initialFilesWithIssues = new Set(initialIssues.map((issue) => issue.filePath)).size;
 
   if (!fix || initialIssues.length === 0) {
@@ -291,32 +298,15 @@ export async function scanRawStringsWithEslint(
     };
   }
 
-  const filesWithIssues = Array.from(new Set(initialIssues.map((issue) => issue.filePath)));
-  if (filesWithIssues.length === 0) {
-    return {
-      filesScanned: initialResults.length,
-      initialIssueCount: initialIssues.length,
-      issueCount: initialIssues.length,
-      fixedCount: 0,
-      initialFilesWithIssues,
-      finalFilesWithIssues: initialFilesWithIssues,
-      issues: initialIssues,
-    };
-  }
-
-  const fixEslint = createFixEslint(repoRoot, []);
-  const fixResults = await fixEslint.lintFiles(filesWithIssues);
-  await ESLint.outputFixes(fixResults);
+  // Don't enable unrelated fixes in files selected only by an input label.
+  const textFiles = new Set(textIssues.map((issue) => issue.filePath));
+  const inputOnly = new Set(inputIssues.map((issue) => issue.filePath));
+  for (const file of textFiles) inputOnly.delete(file);
+  await fixFiles(repoRoot, textFiles);
+  await fixFiles(repoRoot, inputOnly, true);
 
   const finalResults = await pluginEslint.lintFiles(JS_TS_PATTERNS);
-  const rawFinalIssues: RawStringIssue[] = [];
-  for (const result of finalResults) {
-    for (const message of result.messages) {
-      if (message.ruleId !== DETECTION_RULE_ID) continue;
-      rawFinalIssues.push(toIssue(result, message));
-    }
-  }
-  const finalIssues = filterByComposedText(filterByDisabledRanges(rawFinalIssues));
+  const finalIssues = [...collectIssues(finalResults, DETECTION_RULE_ID), ...collectIssues(finalResults, FIX_RULE_ID)];
 
   const fixedCount = Math.max(0, initialIssues.length - finalIssues.length);
   const finalFilesWithIssues = new Set(finalIssues.map((issue) => issue.filePath)).size;

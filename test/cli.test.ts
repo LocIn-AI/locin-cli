@@ -85,6 +85,56 @@ const validateConfig = {
   'locales/en/translation.json': { greeting: 'Hello {{name}}', title: 'Settings' },
 };
 
+describe('analyze', () => {
+  it('previews and fixes literal input labels with or without JSX text in the file', async () => {
+    const form = `export function Search({t}: {t: (k: string) => string}) {
+  return <form>
+    <input placeholder="Search receipts" aria-label="Search by invoice" />
+    <input placeholder={t('search')} aria-label={t('invoice')} />
+    <input type="search" name="search" id="search" data-testid="Search by order" />
+  </form>
+}`;
+    const alone = "const config = { label: 'Unrelated value' };\n" + form;
+    const mixed = form.replace('<form>', '<form><button>Find receipts</button>');
+    const dir = fixture({
+      'package.json': { name: 'invoice', dependencies: { i18next: '^25.0.0', 'react-i18next': '^16.0.0' } },
+      'Alone.tsx': alone,
+      'Mixed.tsx': mixed,
+    });
+    const read = (file: string) => fs.readFileSync(path.join(dir, file), 'utf8');
+    const map = '.locin/key-map.json';
+
+    const preview = await run(['analyze', '--verbose'], dir);
+    expect(preview.code).toBe(0);
+    expect(preview.stdout).toContain('potential untranslated strings: 5');
+    for (const file of ['Alone.tsx', 'Mixed.tsx']) {
+      const lines = preview.stdout.split('\n').filter((line) => line.includes(file));
+      expect(lines.some((line) => line.includes('Search receipts'))).toBe(true);
+      expect(lines.some((line) => line.includes('Search by invoice'))).toBe(true);
+    }
+    expect(fs.existsSync(path.join(dir, map))).toBe(false);
+    expect(read('Alone.tsx')).toBe(alone);
+    expect(read('Mixed.tsx')).toBe(mixed);
+
+    const fix = await run(['analyze', '--fix'], dir);
+    expect(fix.code).toBe(0);
+    expect(fix.stdout).toContain('auto-fixed occurrences: 5');
+    expect(fix.stdout).toContain('remaining after autofix: 0');
+    const translated = (source: string, component: string) => source
+      .replace('"Search receipts"', `{t('${component}.searchReceipts')}`)
+      .replace('"Search by invoice"', `{t('${component}.searchByInvoice')}`);
+    expect(read('Alone.tsx')).toBe(translated(alone, 'alone'));
+    expect(read('Mixed.tsx')).toBe(translated(mixed, 'mixed').replace('>Find receipts<', ">{t('mixed.findReceipts')}<"));
+    const before = [read('Alone.tsx'), read('Mixed.tsx'), read(map)];
+    expect(Object.keys(JSON.parse(before[2]))).toHaveLength(5);
+
+    const again = await run(['analyze', '--fix'], dir);
+    expect(again.code).toBe(0);
+    expect(again.stdout).toContain('auto-fixed occurrences: 0');
+    expect([read('Alone.tsx'), read('Mixed.tsx'), read(map)]).toEqual(before);
+  }, 60_000);
+});
+
 describe('validate', () => {
   it('--ci exits 3 and prints one ok:false result when a check fails', async () => {
     const dir = fixture({ ...validateConfig, 'locales/de/translation.json': { greeting: 'Hallo', title: 'Einstellungen' } });

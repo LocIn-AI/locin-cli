@@ -83,6 +83,7 @@ export const noRawStringsRule: Rule.RuleModule = {
       {
         type: 'object',
         properties: {
+          inputLabels: { enum: ['preview', 'fix'] },
           allowedIssueKeys: {
             type: 'array',
             items: { type: 'string' },
@@ -104,7 +105,7 @@ export const noRawStringsRule: Rule.RuleModule = {
       (context as unknown as { filename?: string }).filename ??
       (context as unknown as { getFilename?: () => string }).getFilename?.() ??
       '';
-    const option = (context.options?.[0] ?? {}) as { allowedIssueKeys?: string[] };
+    const option = (context.options?.[0] ?? {}) as { allowedIssueKeys?: string[]; inputLabels?: 'preview' | 'fix' };
     const allowedIssueKeys = new Set(Array.isArray(option.allowedIssueKeys) ? option.allowedIssueKeys : []);
     let importInsertionScheduled = false;
     const keyMap: Record<string, { text: string; file: string; nodeType: string }> = {};
@@ -462,11 +463,23 @@ export const noRawStringsRule: Rule.RuleModule = {
     }
 
     function report(node: any) {
+      if (option.inputLabels) {
+        const attr = node.parent;
+        const name = getJsxAttributeName(attr);
+        if (name !== 'placeholder' && name !== 'aria-label') return;
+        if (attr.parent?.name?.name !== 'input') return;
+      }
       if (isInDisabledRange(node)) return;
       if (isPartOfComposedText(node)) return;
       if (isInsideCodeBlockElement(node)) return;
       if (isInsideIconFontElement(node)) return;
       if (!isAllowedNode(node)) return;
+
+      // Reporting without a fix keeps previews from writing the key map.
+      if (option.inputLabels === 'preview') {
+        context.report({ node, message: `disallow literal string: ${context.sourceCode.getText(node.parent)}` });
+        return;
+      }
 
       context.report({
         node,

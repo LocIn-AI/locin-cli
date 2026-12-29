@@ -175,7 +175,7 @@ locin <command> --token <jwt-or-lk_key>
 
 ### `flow`
 
-Runs the i18n pipeline. Individual step failures do not stop the pipeline, but any failed step makes `flow` exit non-zero (see [Exit codes](#exit-codes)).
+Runs the i18n pipeline. If `upload` fails, `translate` and `export` are skipped, because LocIn still has the previous source text. Other step failures do not stop the pipeline, but any failed step makes `flow` exit non-zero (see [Exit codes](#exit-codes)).
 
 - `--full`, `--all` — run the entire pipeline: scan → setup → extract → upload → translate → export → validate.
 
@@ -209,9 +209,13 @@ Manage projects (list/create/delete/switch/info).
 
 ### `upload`
 
-Uploads files to the API.
+Uploads the source-language locale files to the API.
 
-- `--source <lang>` — source language (default `en`).
+- `--source <lang>` — source language (default `sourceLanguage` in `.locin-cli.json`, then `en`).
+
+Files in other languages and pseudo-locales are skipped and listed (`skippedFiles` with `--json`), because an upload replaces the source text of matching keys. The language is read from the path: `locales/en/common.json`, `locales/en.json`, `common.en.json`. Files that name no language count as source namespaces when no path names the source language, or when they sit next to its folder (`locales/nav.json` beside `locales/en/`). Add a language LocIn does not support, such as `fil`, to `targetLanguages` to have it recognized in every layout. If the source is unclear, nothing is sent and the command exits `3` and says what to change.
+
+If the source language is not English, older versions of `flow` may have written its text to `locales/en/`. `flow`, `extract` and `upload` exit non-zero without changing locale text or sending anything when that folder has keys the source folder lacks. Move the text to the source folder, or, if it is an English translation, add the missing keys to the source folder.
 
 ### `translate`
 

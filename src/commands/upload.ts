@@ -2,6 +2,7 @@ import * as path from 'node:path';
 import pc from 'picocolors';
 import type { ParsedArgs } from '../cli/types';
 import { detectI18next } from '../services/detect/i18next';
+import { configuredSourceFile, legacySourceConflict, selectSourceFiles } from '../services/i18next/sourceFiles';
 import { withAuthenticatedApiClient } from '../services/api/session';
 import { DeviceAuthorizationError } from '../services/api/auth';
 import { toErrorMessage } from '../utils/errors';
@@ -9,7 +10,7 @@ import { uploadProjectStringsFromFiles } from '../services/api/projects';
 import { isCancel, cancel, text } from '@clack/prompts';
 import { readCliConfig, writeCliConfig } from '../services/fs/config';
 import { DEFAULT_SOURCE_LANGUAGE } from '../config/paths';
-import { isJsonMode, logHuman, logError } from '../cli/output';
+import { isJsonMode, logHuman, logError, CommandFailure } from '../cli/output';
 import { EXIT_AUTH_FAILURE, EXIT_VALIDATION } from '../cli/exitCodes';
 
 function getStringArg(args: ParsedArgs, ...names: string[]): string | undefined {
@@ -33,15 +34,6 @@ export async function uploadCommand(args: ParsedArgs = {}, repoRoot = process.cw
   const root = path.resolve(repoRoot);
   try {
     const detection = await detectI18next(root);
-    const localeFiles = detection.foundLocaleFiles;
-
-    if (localeFiles.length === 0) {
-      logHuman(pc.yellow('No translation files found to upload. Run extract first.'));
-      return { uploadedFiles: 0 };
-    }
-
-    logHuman(pc.green(`Detected ${localeFiles.length} translation files.`));
-
     const baseUrl = getStringArg(args, 'api-base-url');
     const token = getStringArg(args, 'token');
     const isTTY = process.stdin.isTTY && !isJsonMode();
@@ -68,6 +60,29 @@ export async function uploadCommand(args: ParsedArgs = {}, repoRoot = process.cw
       } else {
         sourceLanguage = DEFAULT_SOURCE_LANGUAGE;
       }
+    }
+
+    const configured = await configuredSourceFile(root, cfg.localeOutputPath, sourceLanguage);
+    if (detection.foundLocaleFiles.length === 0 && !configured) {
+      logHuman(pc.yellow('No translation files found to upload. Run extract first.'));
+      return { uploadedFiles: 0 };
+    }
+
+    const conflict = await legacySourceConflict(root, cfg.localeOutputPath, sourceLanguage);
+    if (conflict) {
+      logError(pc.red(conflict));
+      return new CommandFailure(EXIT_VALIDATION, conflict);
+    }
+
+    const selection = selectSourceFiles(detection.foundLocaleFiles, sourceLanguage, configured, cfg.targetLanguages);
+    if (!selection.ok) {
+      logError(pc.red(selection.message));
+      return new CommandFailure(EXIT_VALIDATION, selection.message);
+    }
+    const { files: localeFiles, skipped: skippedFiles } = selection;
+    logHuman(pc.green(`Detected ${localeFiles.length} source translation files (${sourceLanguage}).`));
+    if (skippedFiles.length > 0) {
+      logHuman(pc.dim(`Skipped ${skippedFiles.length} other locale files: ${skippedFiles.join(', ')}`));
     }
 
     if (sourceLanguage !== cfg.sourceLanguage) {
@@ -97,7 +112,7 @@ export async function uploadCommand(args: ParsedArgs = {}, repoRoot = process.cw
     );
 
     logHuman(pc.green(`Uploaded ${result.uploadedFiles} files.`));
-    return result;
+    return { ...result, skippedFiles };
   } catch (error) {
     if (error instanceof DeviceAuthorizationError) {
       logError(pc.red('Authentication failed. Run: locin auth login'));

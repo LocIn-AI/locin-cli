@@ -5,11 +5,13 @@ import { DEFAULT_SOURCE_LANGUAGE } from '../config/paths';
 import { detectI18next } from '../services/detect/i18next';
 import { readCliConfig, writeCliConfig } from '../services/fs/config';
 import { extractI18nextResources } from '../services/i18next/parser';
+import { legacySourceConflict } from '../services/i18next/sourceFiles';
 import { updateI18nConfig } from '../services/i18next/setup';
 import { fileExists } from '../services/fs/workspace';
 import { toErrorMessage } from '../utils/errors';
 import { text, isCancel } from '@clack/prompts';
-import { isJsonMode, logHuman, logError } from '../cli/output';
+import { isJsonMode, logHuman, logError, CommandFailure } from '../cli/output';
+import { EXIT_VALIDATION } from '../cli/exitCodes';
 
 export async function extractCommand(args: ParsedArgs = {}, repoRoot = process.cwd()) {
   const root = path.resolve(repoRoot);
@@ -60,6 +62,13 @@ export async function extractCommand(args: ParsedArgs = {}, repoRoot = process.c
           sourceLang = String(cliConfig.sourceLanguage || DEFAULT_SOURCE_LANGUAGE);
         }
       }
+    }
+
+    // Without this, keys whose text is still in the "en" folder would get generated placeholders.
+    const conflict = await legacySourceConflict(root, outputPath ?? cliConfig.localeOutputPath, sourceLang);
+    if (conflict) {
+      logError(pc.red(conflict));
+      return new CommandFailure(EXIT_VALIDATION, conflict);
     }
 
     if (sourceLang && sourceLang !== cliConfig.sourceLanguage) {

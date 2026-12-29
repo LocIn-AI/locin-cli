@@ -196,6 +196,216 @@ describe('validate', () => {
   });
 });
 
+describe('upload', () => {
+  type Sent = { fileName: string; sourceLanguage: string; data: any };
+
+  /** A project that merges uploads by file name and key, as the upload route is documented to do. */
+  function mockProject() {
+    const source: Record<string, Record<string, string>> = {};
+    const sent: Sent[] = [];
+    routes.set('GET /api/v1/projects/42', () => ({ body: { id: 42, files: Object.keys(source) } }));
+    routes.set('POST /api/v1/projects/42/strings/upload', (raw: string) => {
+      const field = (name: string) => new RegExp(`name="${name}"[^\\r]*\\r\\n(?:Content-Type[^\\r]*\\r\\n)?\\r\\n([\\s\\S]*?)\\r\\n--`).exec(raw)![1]!;
+      const upload = { fileName: field('fileName'), sourceLanguage: field('sourceLanguage'), data: JSON.parse(field('data')) };
+      sent.push(upload);
+      const file = upload.fileName.replace(/\.json$/, '');
+      source[file] = { ...source[file], ...upload.data };
+      return { status: 201, body: { count: 1 } };
+    });
+    routes.set('POST /api/v1/projects/42/translate/batch', () => ({ status: 201, body: { jobId: 'job-1' } }));
+    routes.set('GET /api/v1/jobs/job-1', () => ({ body: { id: 'job-1', status: 'completed' } }));
+    routes.set('POST /api/v1/projects/42/export', (body) => {
+      const zip = new AdmZip();
+      for (const language of body.languages) {
+        for (const [file, strings] of Object.entries(source)) {
+          const translated = Object.fromEntries(Object.entries(strings).map(([k, v]) => [k, `[${language}] ${v}`]));
+          zip.addFile(`${language}/${file}.json`, Buffer.from(JSON.stringify(translated)));
+        }
+      }
+      return { body: zip.toBuffer() };
+    });
+    return { source, sent };
+  }
+  const args = () => ['--project-id', '42', '--ci', '--api-base-url', baseUrl];
+
+  it('sends only the source language and names the files it skipped', async () => {
+    const { sent } = mockProject();
+    const dir = fixture({
+      'locales/en/common.json': { save: 'Save' },
+      'locales/en/shop/cart.json': { pay: 'Pay' },
+      'locales/de/common.json': { save: 'Speichern' },
+      'locales/pt-BR/common.json': { save: 'Salvar' },
+      'locales/en-XA/common.json': { save: '[Šåṽé]' },
+    });
+    const r = await run(['upload', ...args()], dir);
+    expect(r.code).toBe(0);
+    expect(sent.sort((a, b) => a.fileName.localeCompare(b.fileName))).toEqual([
+      { fileName: 'cart.json', sourceLanguage: 'en', data: { pay: 'Pay' } },
+      { fileName: 'common.json', sourceLanguage: 'en', data: { save: 'Save' } },
+    ]);
+    expect(singleJson(r.stdout)).toMatchObject({ ok: true, data: { uploadedFiles: 2 } });
+    expect(singleJson(r.stdout).data.skippedFiles.sort()).toEqual([
+      'locales/de/common.json',
+      'locales/en-XA/common.json',
+      'locales/pt-BR/common.json',
+    ]);
+  });
+
+  it('uploads a configured file outside the usual locale folders', async () => {
+    const { sent } = mockProject();
+    const dir = fixture({
+      '.locin-cli.json': { sourceLanguage: 'tr', localeOutputPath: './strings/tr.json' },
+      'strings/tr.json': { save: 'Kaydet' },
+      'strings/en.json': { save: 'Save' },
+    });
+    const r = await run(['upload', ...args()], dir);
+    expect(r.code).toBe(0);
+    expect(sent).toEqual([{ fileName: 'tr.json', sourceLanguage: 'tr', data: { save: 'Kaydet' } }]);
+  });
+
+  it('exits 3 without sending anything or touching the config when the source is unclear', async () => {
+    const { sent } = mockProject();
+    // sourceLanguage is left out, so it defaults to en while the configured file is German.
+    const config = '{"localeOutputPath":"locales/de/translation.json"}';
+    const dir = fixture({
+      '.locin-cli.json': config,
+      'locales/de/translation.json': { save: 'Speichern' },
+      'locales/en/translation.json': { save: 'Save' },
+    });
+    const r = await run(['upload', ...args()], dir);
+    expect(r.code).toBe(3);
+    expect(singleJson(r.stdout)).toMatchObject({ ok: false, command: 'upload' });
+    expect(singleJson(r.stdout).error).toContain('is de, but the source language is en');
+    expect(sent).toEqual([]);
+    expect(fs.readFileSync(path.join(dir, '.locin-cli.json'), 'utf8')).toBe(config);
+  });
+
+  it('flow --full twice leaves the source text and the translations unchanged', async () => {
+    const { source, sent } = mockProject();
+    const dir = fixture({
+      'package.json': { name: 'shop', dependencies: { i18next: '^25.0.0', 'react-i18next': '^16.0.0' } },
+      '.locin-cli.json': { projectId: 42, targetLanguages: ['de', 'fr'] },
+      'locales/en/translation.json': { save: 'Save changes' },
+      'src/App.tsx': "export const App = () => <b>{t('save')}</b>;\n",
+    });
+    for (let i = 0; i < 2; i++) {
+      const r = await run(['flow', '--full', '--yes', '--languages', 'de,fr', ...args()], dir);
+      expect(r.code).toBe(0);
+      expect(source).toEqual({ translation: { save: 'Save changes' } });
+      expect(JSON.parse(fs.readFileSync(path.join(dir, 'locales/de/translation.json'), 'utf8'))).toEqual({ save: '[de] Save changes' });
+    }
+    expect(sent).toEqual(Array(2).fill({ fileName: 'translation.json', sourceLanguage: 'en', data: { save: 'Save changes' } }));
+  }, 60_000);
+
+  it.each([
+    ['--source on a new project', {}, ['--source', 'tr'], { save: 'save' }],
+    [
+      'sourceLanguage in the config, with new keys',
+      { '.locin-cli.json': { sourceLanguage: 'tr' }, 'locales/tr/translation.json': { title: 'Ayarlar' } },
+      [],
+      { title: 'Ayarlar', save: 'save' },
+    ],
+  ])('flow --full twice extracts, uploads and validates a source that is not English: %s', async (_name, files, extra, strings) => {
+    const { source, sent } = mockProject();
+    const dir = fixture({
+      'package.json': { name: 'shop', dependencies: { i18next: '^25.0.0', 'react-i18next': '^16.0.0' } },
+      'src/App.tsx': "export const App = () => <b>{t('save')}</b>;\n",
+      ...files,
+    });
+    for (let i = 0; i < 2; i++) {
+      const r = await run(['flow', '--full', '--yes', '--languages', 'de', ...extra, ...args()], dir);
+      expect(r.code).toBe(0);
+      expect(source).toEqual({ translation: strings });
+    }
+    expect(sent).toEqual(Array(2).fill({ fileName: 'translation.json', sourceLanguage: 'tr', data: strings }));
+    // The check compares German with the Turkish file, not with an empty or stale English one.
+    fs.writeFileSync(path.join(dir, 'locales/de/translation.json'), '{}');
+    expect((await run(['validate', '--languages', 'de', '--ci'], dir)).code).toBe(3);
+  }, 60_000);
+
+  const app = {
+    'package.json': { name: 'shop', dependencies: { i18next: '^25.0.0', 'react-i18next': '^16.0.0' } },
+    'src/App.tsx': "export const App = () => <b>{t('pay')}</b>;\n",
+  };
+  const json = (dir: string, file: string) => JSON.parse(fs.readFileSync(path.join(dir, file), 'utf8'));
+  const sentTo = (end: string) => requests.filter((q) => q.url.endsWith(end)).length;
+
+  it('leaves source text that an older flow wrote to locales/en alone, and sends nothing', async () => {
+    const { source, sent } = mockProject();
+    source.translation = { pay: 'Öde' };
+    const dir = fixture({
+      ...app,
+      '.locin-cli.json': { sourceLanguage: 'tr' },
+      'locales/en/translation.json': { pay: 'Öde' },
+      'locales/tr/translation.json': {},
+    });
+    for (const command of [['extract'], ['upload'], ['flow', '--full', '--yes', '--languages', 'de']]) {
+      const r = await run([...command, ...args()], dir);
+      expect(r.code).toBe(command[0] === 'flow' ? 1 : 3);
+      expect(r.stderr).toContain('locales/en/translation.json has 1 keys (pay) that locales/tr/translation.json lacks');
+      expect(json(dir, 'locales/en/translation.json')).toEqual({ pay: 'Öde' });
+      expect(json(dir, 'locales/tr/translation.json')).toEqual({});
+    }
+    expect([sent, sentTo('/translate/batch'), sentTo('/export')]).toEqual([[], 0, 0]);
+    // validate still checks against the file with the text, not the empty one.
+    expect((await run(['validate', '--languages', 'de', '--ci'], dir)).code).toBe(3);
+
+    // Doing what the message says unblocks the project.
+    fs.renameSync(path.join(dir, 'locales/en/translation.json'), path.join(dir, 'locales/tr/translation.json'));
+    expect((await run(['flow', '--full', '--yes', '--languages', 'de', ...args()], dir)).code).toBe(0);
+    expect(source).toEqual({ translation: { pay: 'Öde' } });
+  }, 60_000);
+
+  it('a real English translation of a Turkish project does not block the flow', async () => {
+    const { source } = mockProject();
+    const dir = fixture({ ...app, '.locin-cli.json': { sourceLanguage: 'tr' }, 'locales/tr/translation.json': { title: 'Ayarlar' } });
+    for (let i = 0; i < 2; i++) {
+      expect((await run(['flow', '--full', '--yes', '--languages', 'en,de', ...args()], dir)).code).toBe(0);
+      expect(source).toEqual({ translation: { title: 'Ayarlar', pay: 'pay' } });
+    }
+    expect(json(dir, 'locales/en/translation.json').title).toBe('[en] Ayarlar');
+    expect((await run(['pseudo', '--ci'], dir)).code).toBe(0);
+    expect(json(dir, 'locales/en-XA/translation.json').title).toContain('Åý');
+  }, 60_000);
+
+  it.each([
+    ['refused', { '.locin-cli.json': { localeOutputPath: 'locales/de/translation.json' }, 'locales/de/translation.json': { pay: 'Zahlen' } }, 201],
+    ['rejected by the API', { 'locales/en/translation.json': { pay: 'Pay' } }, 500],
+  ])('flow does not translate or export after an upload that was %s', async (_name, files, status) => {
+    mockProject();
+    if (status !== 201) routes.set('POST /api/v1/projects/42/strings/upload', () => ({ status, body: { message: 'down' } }));
+    const dir = fixture({ ...app, ...files });
+    const r = await run(['flow', '--full', '--yes', '--languages', 'de', ...args()], dir);
+    expect(r.code).toBe(1);
+    const steps = singleJson(r.stdout).data.steps;
+    expect(steps.find((s: any) => s.label === 'upload').ok).toBe(false);
+    expect(steps.map((s: any) => s.label)).not.toContain('translate');
+    expect([sentTo('/translate/batch'), sentTo('/export')]).toEqual([0, 0]);
+  }, 60_000);
+
+  it('flow uploads a configured file outside the usual locale folders before it translates', async () => {
+    const { sent } = mockProject();
+    const dir = fixture({ ...app, '.locin-cli.json': { localeOutputPath: 'strings/en/app.json' }, 'strings/en/app.json': { pay: 'Pay' } });
+    expect((await run(['flow', '--full', '--yes', '--languages', 'de', ...args()], dir)).code).toBe(0);
+    expect(sent).toEqual([{ fileName: 'app.json', sourceLanguage: 'en', data: { pay: 'Pay' } }]);
+  }, 60_000);
+
+  it('keeps uploading every namespace of a project without language folders after an export', async () => {
+    const { source, sent } = mockProject();
+    const dir = fixture({
+      '.locin-cli.json': { localeOutputPath: 'locales/translation.json' },
+      'locales/translation.json': { save: 'Save' },
+      'locales/nav.json': { home: 'Home' },
+    });
+    for (const command of [['upload'], ['export', '--languages', 'de'], ['upload']]) {
+      expect((await run([...command, ...args()], dir)).code).toBe(0);
+    }
+    expect(json(dir, 'locales/de/nav.json')).toEqual({ home: '[de] Home' });
+    expect(sent).toHaveLength(4);
+    expect(source).toEqual({ translation: { save: 'Save' }, nav: { home: 'Home' } });
+  }, 60_000);
+});
+
 describe('translate --wait', () => {
   it('exits 1 with one ok:false result when the job fails', async () => {
     routes.set('GET /api/v1/projects/42', () => ({ body: { id: 42, files: ['common'] } }));

@@ -3,6 +3,7 @@ import * as path from 'node:path';
 import pc from 'picocolors';
 import type { ParsedArgs } from '../cli/types';
 import { readCliConfig } from '../services/fs/config';
+import { resolveSourceFile } from '../services/i18next/sourceFiles';
 import { CommandFailure, isJsonMode, logError, logHuman } from '../cli/output';
 import { EXIT_VALIDATION } from '../cli/exitCodes';
 import { pseudoLocalizeResource, pseudoModeFor, type PseudoMode } from '../services/l10n/pseudo';
@@ -47,7 +48,7 @@ export async function pseudoCommand(args: ParsedArgs = {}, repoRoot = process.cw
   const root = path.resolve(repoRoot);
   const config = await readCliConfig(root);
   const sourceLang = (typeof args.source === 'string' && args.source.trim()) || config.sourceLanguage || 'en';
-  const sourceFile = path.resolve(root, typeof args.file === 'string' ? args.file : config.localeOutputPath);
+  const sourceFile = path.resolve(root, typeof args.file === 'string' ? args.file : await resolveSourceFile(root, config.localeOutputPath, sourceLang));
 
   const languages = listArg(args.languages ?? args.l);
   if (languages.length === 0) languages.push('en-XA');

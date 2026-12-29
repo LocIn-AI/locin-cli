@@ -3,6 +3,7 @@ import * as fs from 'node:fs';
 import pc from 'picocolors';
 import type { ParsedArgs } from '../cli/types';
 import { readCliConfig } from '../services/fs/config';
+import { resolveSourceFile } from '../services/i18next/sourceFiles';
 import { isJsonMode, logHuman, logError, CommandFailure } from '../cli/output';
 import { EXIT_VALIDATION } from '../cli/exitCodes';
 
@@ -207,13 +208,15 @@ export async function validateCommand(args: ParsedArgs = {}, repoRoot = process.
   const json = isJsonMode();
 
   // Determine source locale path
-  const localeOutputPath = cliConfig?.localeOutputPath;
-  if (!localeOutputPath) {
+  const configuredPath = cliConfig?.localeOutputPath;
+  if (!configuredPath) {
     logError(pc.red('No localeOutputPath configured. Run: locin init'));
     return new CommandFailure(EXIT_VALIDATION, 'No localeOutputPath configured');
   }
 
   const sourceLang = cliConfig?.sourceLanguage ?? 'en';
+  // The default path names "en"; extract and upload use the source language's folder instead.
+  const localeOutputPath = await resolveSourceFile(root, configuredPath, sourceLang);
   const sourceFilePath = path.resolve(root, localeOutputPath);
 
   if (!fs.existsSync(sourceFilePath)) {

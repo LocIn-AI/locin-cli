@@ -1,4 +1,4 @@
-import type { Rule } from 'eslint';
+import type { Rule, Scope } from 'eslint';
 import * as path from 'node:path';
 import * as fs from 'node:fs';
 import { generateSemanticKey } from './keyGen';
@@ -162,12 +162,39 @@ export const noRawStringsRule: Rule.RuleModule = {
     }
     // ─── end directive support ───
 
-    function hasI18nextImport() {
-      const body = Array.isArray(program?.body) ? program.body : [];
-      return body.some((statement) => {
-        if (statement?.type !== 'ImportDeclaration') return false;
-        return statement.source?.value === 'i18next';
-      });
+    const i18nextImports = (program?.body ?? []).filter(
+      (statement) => statement.type === 'ImportDeclaration' && statement.source.value === 'i18next',
+    );
+
+    function translationTarget(node: any) {
+      function binding(name: string) {
+        for (let scope: Scope.Scope | null = context.sourceCode.getScope(node); scope; scope = scope.upper) {
+          const variable = scope.set.get(name);
+          if (variable) return variable;
+        }
+      }
+
+      // A file-wide search for t() also matches i18n.t() and calls in sibling scopes.
+      const t = binding('t');
+      if (t?.references.some(({ identifier }) => context.sourceCode.getTokenAfter(identifier)?.value === '(')) {
+        return { callee: 't', addImport: false };
+      }
+
+      for (const declaration of i18nextImports) {
+        if (declaration.importKind === 'type') continue;
+        for (const spec of declaration.specifiers) {
+          const name = spec.local.name;
+          if (spec.importKind === 'type' || !binding(name)?.identifiers.includes(spec.local)) continue;
+          if (spec.type === 'ImportDefaultSpecifier' || spec.type === 'ImportNamespaceSpecifier') {
+            return { callee: `${name}.t`, addImport: false };
+          }
+          if (spec.imported?.name === 't') return { callee: name, addImport: false };
+        }
+      }
+
+      // Leave ambiguous imports and shadowed bindings for manual review.
+      if (i18nextImports.length || binding('i18next')) return null;
+      return { callee: 'i18next.t', addImport: true };
     }
 
     function getI18nextImportInsertionOffset() {
@@ -240,29 +267,8 @@ export const noRawStringsRule: Rule.RuleModule = {
       }
     }
 
-    function hasTUsageInFile() {
-      return /(^|\W)t\s*\(/.test(sourceText);
-    }
-
     function escapeSingleQuotedString(value: string) {
       return value.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
-    }
-
-    function createTExpression(value: string) {
-      return `t('${escapeSingleQuotedString(value)}')`;
-    }
-
-    function createI18nextExpression(value: string) {
-      return `i18next.t('${escapeSingleQuotedString(value)}')`;
-    }
-
-    function createTranslationExpression(value: string) {
-      return hasTUsageInFile() ? createTExpression(value) : createI18nextExpression(value);
-    }
-
-    function createTranslationExpressionFromKey(key: string) {
-      const escaped = escapeSingleQuotedString(key);
-      return hasTUsageInFile() ? `t('${escaped}')` : `i18next.t('${escaped}')`;
     }
 
     function generateOriginalKey(_file: string, _node: any, text: string) {
@@ -290,7 +296,6 @@ export const noRawStringsRule: Rule.RuleModule = {
     }
 
     function createImportFixesIfNeeded(fixer: any) {
-      if (hasTUsageInFile() || hasI18nextImport()) return [];
       if (importInsertionScheduled) return [];
       importInsertionScheduled = true;
       const offset = getI18nextImportInsertionOffset();
@@ -485,7 +490,11 @@ export const noRawStringsRule: Rule.RuleModule = {
         node,
         message: 'Possible user-facing raw string (not translated)',
         fix: (fixer) => {
-          const importFixes = createImportFixesIfNeeded(fixer);
+          const target = translationTarget(node);
+          if (!target) return null;
+          const importFixes = target.addImport ? createImportFixesIfNeeded(fixer) : [];
+          const createTranslationExpressionFromKey = (key: string) =>
+            `${target.callee}('${escapeSingleQuotedString(key)}')`;
 
           if (node.type === 'JSXText') {
             const value = String(node.value ?? '').trim();

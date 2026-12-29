@@ -86,6 +86,32 @@ const validateConfig = {
 };
 
 describe('analyze', () => {
+  it('uses the in-scope i18next import for input labels and leaves unsafe bindings for review', async () => {
+    const search = 'export const Search = () => <input placeholder="Search receipts" aria-label="Search by invoice" />;';
+    const alias = "import i18n from 'i18next';\nexport const locale = i18n.language;\n" + search;
+    const named = "import { changeLanguage } from 'i18next';\nexport { changeLanguage };\n" + search;
+    const shadowed = alias.replace('() =>', '(i18n: string) =>');
+    const typeOnly = "import type i18n from 'i18next';\nexport type I18n = typeof i18n;\n" + search;
+    const dir = fixture({
+      'package.json': { name: 'invoice', dependencies: { i18next: '^25.0.0', 'react-i18next': '^16.0.0' } },
+      'App.tsx': alias,
+      'Named.tsx': named,
+      'Shadowed.tsx': shadowed,
+      'TypeOnly.tsx': typeOnly,
+    });
+    const read = (file: string) => fs.readFileSync(path.join(dir, file), 'utf8');
+    const fix = await run(['analyze', '--fix'], dir);
+    expect(fix.code).toBe(0);
+    expect(read('App.tsx')).toBe(alias
+      .replace('"Search receipts"', "{i18n.t('app.searchReceipts')}")
+      .replace('"Search by invoice"', "{i18n.t('app.searchByInvoice')}"));
+    expect(read('Named.tsx')).toBe(named);
+    expect(read('Shadowed.tsx')).toBe(shadowed);
+    expect(read('TypeOnly.tsx')).toBe(typeOnly);
+    expect(fix.stdout).toContain('remaining after autofix: 6');
+    expect(Object.keys(JSON.parse(read('.locin/key-map.json'))).sort()).toEqual(['app.searchByInvoice', 'app.searchReceipts']);
+  }, 60_000);
+
   it('previews and fixes literal input labels with or without JSX text in the file', async () => {
     const form = `export function Search({t}: {t: (k: string) => string}) {
   return <form>

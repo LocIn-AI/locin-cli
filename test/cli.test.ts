@@ -549,6 +549,94 @@ describe('documents', () => {
   });
 });
 
+describe('refused requests', () => {
+  const LIMIT = { message: 'Translation limit reached (200). Upgrade your plan for unlimited translations.', error: 'Forbidden', statusCode: 403 };
+  const args = () => ['--project-id', '42', '--ci', '--api-base-url', baseUrl];
+  const files = { 'locales/en/translation.json': { save: 'Save' } };
+  const cases = [
+    ['translate', ['translate', '--languages', 'de'], 'POST /api/v1/projects/42/translate/batch'],
+    ['upload', ['upload'], 'POST /api/v1/projects/42/strings/upload'],
+    ['export', ['export', '--languages', 'de'], 'POST /api/v1/projects/42/export'],
+    ['project', ['project', 'list'], 'GET /api/v1/projects'],
+    ['agent', ['agent', 'prepare', '--languages', 'de'], 'POST /api/v1/projects/42/agent/prepare'],
+  ] as const;
+
+  it.each(cases)('%s: a plan limit exits 2 with the API reason in one result, after one request', async (command, argv, route) => {
+    routes.set('GET /api/v1/projects/42', () => ({ body: { id: 42, files: [] } }));
+    routes.set(route, () => ({ status: 403, body: LIMIT }));
+    const r = await run([...argv, ...args()], fixture(files));
+    expect(r.code).toBe(2);
+    const out = singleJson(r.stdout);
+    expect(out).toMatchObject({ ok: false, command });
+    expect(out.error).toContain('Translation limit reached (200)');
+    expect(out.error).not.toContain('rejected');
+    expect(requests.filter((q) => `${q.method} ${q.url}` === route)).toHaveLength(1);
+  });
+
+  it.each(cases)('%s: a bad key exits 2 and blames the key', async (command, argv, route) => {
+    routes.set('GET /api/v1/projects/42', () => ({ body: { id: 42, files: [] } }));
+    routes.set(route, () => ({ status: 401, body: { message: 'Unauthorized' } }));
+    const r = await run([...argv, ...args()], fixture(files));
+    expect(r.code).toBe(2);
+    expect(singleJson(r.stdout)).toMatchObject({ ok: false, command });
+    expect(singleJson(r.stdout).error).toContain('The API key was rejected (401)');
+  });
+
+  it('a network failure still exits 1 and is not called an authentication problem', async () => {
+    const r = await run(['translate', '--languages', 'de', '--project-id', '42', '--ci', '--api-base-url', 'http://127.0.0.1:1'], fixture({}));
+    expect(r.code).toBe(1);
+    expect(singleJson(r.stdout).error).toContain('ECONNREFUSED');
+  });
+
+  it('flow --ci reports the limit in its steps and asks for the translation once', async () => {
+    routes.set('GET /api/v1/projects/42', () => ({ body: { id: 42, files: [] } }));
+    routes.set('POST /api/v1/projects/42/strings/upload', () => ({ status: 201, body: {} }));
+    routes.set('POST /api/v1/projects/42/translate/batch', () => ({ status: 403, body: LIMIT }));
+    const dir = fixture({ ...files, 'package.json': { name: 'shop', dependencies: { i18next: '^25.0.0', 'react-i18next': '^16.0.0' } } });
+    const r = await run(['flow', '--upload', '--translate', '--languages', 'de', ...args()], dir);
+    expect(r.code).toBe(1);
+    const step = singleJson(r.stdout).data.steps.find((s: any) => s.label === 'translate');
+    expect(step.error).toContain('Translation limit reached (200)');
+    expect(requests.filter((q) => q.url.endsWith('/translate/batch'))).toHaveLength(1);
+  }, 30_000);
+
+  const flowFiles = {
+    ...files,
+    'package.json': { name: 'shop', dependencies: { i18next: '^25.0.0', 'react-i18next': '^16.0.0' } },
+    'src/main.ts': 'export const ready = true;\n',
+  };
+  const UPLOAD = 'POST /api/v1/projects/42/strings/upload';
+  const TRANSLATE = 'POST /api/v1/projects/42/translate/batch';
+
+  it.each([
+    ['a plan-limit 403', 403, LIMIT, 'Translation limit reached (200)'],
+    ['a permission 403', 403, { message: 'You need edit access to this project', error: 'Forbidden', statusCode: 403 }, 'You need edit access to this project'],
+    ['a 401', 401, { message: 'Unauthorized', statusCode: 401 }, 'The API key was rejected (401)'],
+  ])('flow --ci: %s on upload sends no translate or export request', async (_name, status, body, reason) => {
+    routes.set('GET /api/v1/projects/42', () => ({ body: { id: 42, files: [] } }));
+    routes.set(UPLOAD, () => ({ status, body }));
+    routes.set(TRANSLATE, () => ({ status: 201, body: { jobId: 'j1' } }));
+    const r = await run(['flow', '--upload', '--translate', '--export', '--languages', 'de', ...args()], fixture(flowFiles));
+    expect(requests.map((q) => `${q.method} ${q.url}`)).toEqual([UPLOAD]);
+    expect(r.code).toBe(1);
+    const out = singleJson(r.stdout);
+    expect(out).toMatchObject({ ok: false, command: 'flow', data: { success: false, failedSteps: ['upload'] } });
+    expect(out.data.steps.find((s: any) => s.label === 'upload').error).toContain(reason);
+  }, 30_000);
+
+  it('flow --ci translates after a successful upload', async () => {
+    routes.set('GET /api/v1/projects/42', () => ({ body: { id: 42, files: [] } }));
+    routes.set(UPLOAD, () => ({ status: 201, body: {} }));
+    routes.set(TRANSLATE, () => ({ status: 201, body: { jobId: 'j1' } }));
+    const r = await run(['flow', '--upload', '--translate', '--languages', 'de', ...args()], fixture(flowFiles));
+    expect(r.code).toBe(0);
+    const out = singleJson(r.stdout);
+    expect(out).toMatchObject({ ok: true, command: 'flow', data: { success: true } });
+    expect(out.data.steps.slice(-2)).toEqual([{ ok: true, label: 'upload' }, { ok: true, label: 'translate' }]);
+    expect(requests.filter((q) => q.method === 'POST').map((q) => `${q.method} ${q.url}`)).toEqual([UPLOAD, TRANSLATE]);
+  }, 30_000);
+});
+
 describe('unknown command', () => {
   it('exits 3', async () => {
     const r = await run(['nope', '--ci'], fixture({}));

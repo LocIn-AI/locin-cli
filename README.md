@@ -175,7 +175,7 @@ locin <command> --token <jwt-or-lk_key>
 
 ### `flow`
 
-Runs the i18n pipeline. Individual step failures do not stop the pipeline, but any failed step makes `flow` exit non-zero (see [Exit codes](#exit-codes)).
+Runs the i18n pipeline. If LocIn refuses the `upload` (401 or 403), `translate` and `export` are skipped. Other step failures do not stop the pipeline, but any failed step makes `flow` exit non-zero (see [Exit codes](#exit-codes)).
 
 - `--full`, `--all` — run the entire pipeline: scan → setup → extract → upload → translate → export → validate.
 
@@ -549,7 +549,7 @@ locin validate --languages tr,de,fr --min-coverage 95 --ci
 | --- | --- |
 | `0` | Success. |
 | `1` | General error: a failed translation job (`translate --wait`), a failed `flow` step, rejected translations (`agent submit`), findings at or above `--fail-on` (`check`), a failed `improve` job or document translation, a network or API error. |
-| `2` | Authentication failure, or a request the API refused with 403 (`improve`, `style`, `documents`, `store`: plan limit, missing key scope). |
+| `2` | Authentication failure, or a request the API refused with 403 (plan limit, missing key scope, no access). The error carries the API's reason. |
 | `3` | Validation failed (`validate`, or `flow` when `validate` is its only failed step), a missing or invalid argument, `check` without Playwright/Chromium installed, or a request the API refused as invalid (`store`: nothing to export, a field over the store limit). |
 
 With `--json` or `--ci`, stdout holds exactly one JSON result, `{ "ok": ..., "command": ..., "data"/"error": ... }`, and `ok` is `false` whenever the exit code is not `0`.

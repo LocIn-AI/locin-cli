@@ -13,7 +13,7 @@ import { translateCommand } from './translate';
 import { exportCommand } from './export';
 import { validateCommand } from './validate';
 import { isJsonMode, logHuman, logError, CommandFailure } from '../cli/output';
-import { EXIT_ERROR, EXIT_VALIDATION } from '../cli/exitCodes';
+import { EXIT_AUTH_FAILURE, EXIT_ERROR, EXIT_VALIDATION } from '../cli/exitCodes';
 import { debugLog } from '../cli/debug';
 
 function hasFlag(args: ParsedArgs, ...names: string[]) {
@@ -166,14 +166,20 @@ export async function flowCommand(args: ParsedArgs = {}, repoRoot = process.cwd(
   const shouldUpload = fullPipeline || hasFlag(args, 'upload');
   const wantsUpload = shouldUpload || (isTTY && await askConfirm('Upload extracted locale files to API now?'));
 
+  // After a 401 or 403 on upload, LocIn still has the old source text: request no paid translation of it, and no export.
+  let uploadRefused = false;
   if (wantsUpload && redetected.foundLocaleFiles.length > 0) {
-    await step('upload', () => uploadCommand(args, repoRoot));
+    await step('upload', async () => {
+      const result = await uploadCommand(args, repoRoot);
+      uploadRefused = result instanceof CommandFailure && result.exitCode === EXIT_AUTH_FAILURE;
+      return result;
+    });
   }
 
   const shouldTranslate = fullPipeline || hasFlag(args, 'translate');
   const wantsTranslate = shouldTranslate || (isTTY && wantsUpload && await askConfirm('Start translation now?'));
 
-  if (wantsTranslate) {
+  if (wantsTranslate && !uploadRefused) {
     const translateArgs = { ...args };
     if (fullPipeline && !hasFlag(args, 'wait', 'w')) {
       translateArgs.wait = true;
@@ -185,7 +191,7 @@ export async function flowCommand(args: ParsedArgs = {}, repoRoot = process.cwd(
   const translateOk = steps.some((s) => s.label === 'translate' && s.ok);
   const wantsExport = shouldExport || (isTTY && translateOk && await askConfirm('Export translated files back to project?'));
 
-  if (wantsExport) {
+  if (wantsExport && !uploadRefused) {
     await step('export', async () => {
       const result = await exportCommand(args, repoRoot);
       if (result instanceof CommandFailure) return result;

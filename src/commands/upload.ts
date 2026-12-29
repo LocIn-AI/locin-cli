@@ -9,7 +9,7 @@ import { uploadProjectStringsFromFiles } from '../services/api/projects';
 import { isCancel, cancel, text } from '@clack/prompts';
 import { readCliConfig, writeCliConfig } from '../services/fs/config';
 import { DEFAULT_SOURCE_LANGUAGE } from '../config/paths';
-import { isJsonMode, logHuman, logError } from '../cli/output';
+import { isJsonMode, logHuman, logError, CommandFailure } from '../cli/output';
 import { EXIT_AUTH_FAILURE, EXIT_VALIDATION } from '../cli/exitCodes';
 
 function getStringArg(args: ParsedArgs, ...names: string[]): string | undefined {
@@ -100,7 +100,10 @@ export async function uploadCommand(args: ParsedArgs = {}, repoRoot = process.cw
     return result;
   } catch (error) {
     if (error instanceof DeviceAuthorizationError) {
-      logError(pc.red('Authentication failed. Run: locin auth login'));
+      const message = error.code === 'auth_failed' && error.message ? error.message : 'Authentication failed. Run: locin auth login';
+      logError(pc.red(message));
+      // One result on stdout for --json/--ci. Otherwise stop here, so `flow` does not ask for a login at every step.
+      if (isJsonMode()) return new CommandFailure(EXIT_AUTH_FAILURE, message);
       process.exit(EXIT_AUTH_FAILURE);
     }
     logError(pc.red(`Upload failed: ${toErrorMessage(error)}`));

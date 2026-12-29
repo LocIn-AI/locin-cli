@@ -6,7 +6,7 @@ import { toErrorMessage } from '../utils/errors';
 import { fetchProjectById, exportProjectAndSync } from '../services/api/projects';
 import { select, multiselect, isCancel, cancel } from '@clack/prompts';
 import { readCliConfig, writeCliConfig } from '../services/fs/config';
-import { isJsonMode, logHuman, logError } from '../cli/output';
+import { isJsonMode, logHuman, logError, CommandFailure } from '../cli/output';
 import { EXIT_AUTH_FAILURE, EXIT_VALIDATION } from '../cli/exitCodes';
 import { TARGET_LANGUAGES } from '../config/languages';
 import { updateI18nConfig } from '../services/i18next/setup';
@@ -130,7 +130,10 @@ export async function exportCommand(args: ParsedArgs = {}, repoRoot = process.cw
     return { writtenFiles: result.writtenFiles };
   } catch (error) {
     if (error instanceof DeviceAuthorizationError) {
-      logError(pc.red(error.code === 'auth_failed' && error.message ? error.message : 'Authentication failed. Run: locin auth login'));
+      const message = error.code === 'auth_failed' && error.message ? error.message : 'Authentication failed. Run: locin auth login';
+      logError(pc.red(message));
+      // One result on stdout for --json/--ci. Otherwise stop here, so `flow` does not ask for a login at every step.
+      if (isJsonMode()) return new CommandFailure(EXIT_AUTH_FAILURE, message);
       process.exit(EXIT_AUTH_FAILURE);
     }
     logError(pc.red(`Export failed: ${toErrorMessage(error)}`));

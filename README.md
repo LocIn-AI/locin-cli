@@ -239,6 +239,8 @@ Validates translations for coverage, placeholders, HTML, and length.
 
 Exits with code `3` when a check fails.
 
+[Why does the French button say `sign_out`?](examples/xcstrings) Compile a sample Xcode catalog and see how a translation can lose a name at 100% key coverage.
+
 ### `agent`
 
 Lets the coding agent you already use (Claude Code, Cursor, ...) translate with its own model. LocIn gives it the strings, the tone, the glossary and the placeholders masked as `⟦0⟧`, `⟦1⟧`..., then checks what comes back (placeholders, ICU plurals, untranslated text, length, glossary) and stores what passes. No translation credits are charged.

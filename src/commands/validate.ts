@@ -2,7 +2,10 @@ import * as path from 'node:path';
 import * as fs from 'node:fs';
 import pc from 'picocolors';
 import type { ParsedArgs } from '../cli/types';
+import { extractPlaceholders } from '../services/l10n/placeholders';
 import { readCliConfig } from '../services/fs/config';
+import { detectI18next } from '../services/detect/i18next';
+import { resolveVueLocaleSource, usesVueI18n, vueLocaleCode, vueLocalePath, vueSourceLanguage } from '../services/detect/vueI18n';
 import { resolveSourceFile } from '../services/i18next/sourceFiles';
 import { isJsonMode, logHuman, logError, CommandFailure } from '../cli/output';
 import { EXIT_VALIDATION } from '../cli/exitCodes';
@@ -52,10 +55,17 @@ function flattenJson(obj: Record<string, unknown>, prefix = ''): Record<string, 
   return result;
 }
 
-/** Extract {{placeholder}} names from a string */
-function extractPlaceholders(text: string): Set<string> {
-  const matches = text.match(/\{\{(\w+)\}\}/g) ?? [];
-  return new Set(matches);
+/** Named placeholders need only be present. Each unnumbered printf token consumes an argument. */
+function placeholderCounts(text: string): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const name of text.match(/\{\{(\w+)\}\}/g) ?? []) counts.set(name, 1);
+  if (text.includes('%')) {
+    for (const token of extractPlaceholders(text)) {
+      if (token.kind !== 'printf' || /^%\d+\$/.test(token.text)) continue;
+      counts.set(token.text, (counts.get(token.text) ?? 0) + 1);
+    }
+  }
+  return counts;
 }
 
 /** Extract HTML-like tags from a string */
@@ -135,12 +145,12 @@ function validateTranslations(
       });
     }
 
-    // Placeholder mismatch — {{name}} in source must exist in translation
-    const sourcePlaceholders = extractPlaceholders(sourceValue);
-    const targetPlaceholders = extractPlaceholders(targetValue);
+    // Placeholder mismatch
+    const sourcePlaceholders = placeholderCounts(sourceValue);
+    const targetPlaceholders = placeholderCounts(targetValue);
     if (sourcePlaceholders.size > 0) {
-      for (const ph of sourcePlaceholders) {
-        if (!targetPlaceholders.has(ph)) {
+      for (const [ph, required] of sourcePlaceholders) {
+        if ((targetPlaceholders.get(ph) ?? 0) < required) {
           issues.push({
             type: 'placeholder_mismatch',
             severity: 'error',
@@ -153,7 +163,7 @@ function validateTranslations(
         }
       }
       // Extra placeholders in target that weren't in source
-      for (const ph of targetPlaceholders) {
+      for (const ph of targetPlaceholders.keys()) {
         if (!sourcePlaceholders.has(ph)) {
           issues.push({
             type: 'placeholder_mismatch',
@@ -208,15 +218,25 @@ export async function validateCommand(args: ParsedArgs = {}, repoRoot = process.
   const json = isJsonMode();
 
   // Determine source locale path
-  const configuredPath = cliConfig?.localeOutputPath;
-  if (!configuredPath) {
+  const detection = await detectI18next(root);
+  const vue = usesVueI18n(detection);
+  const configuredSource = cliConfig?.sourceLanguage ?? 'en';
+  const sourceLang = vue ? vueSourceLanguage(args, configuredSource) : configuredSource;
+  let localeOutputPath = cliConfig?.localeOutputPath;
+  if (vue) {
+    try {
+      localeOutputPath = resolveVueLocaleSource(detection.foundLocaleFiles, sourceLang, localeOutputPath);
+    } catch (error) {
+      return new CommandFailure(EXIT_VALIDATION, error instanceof Error ? error.message : String(error));
+    }
+  }
+  if (!localeOutputPath) {
     logError(pc.red('No localeOutputPath configured. Run: locin init'));
     return new CommandFailure(EXIT_VALIDATION, 'No localeOutputPath configured');
   }
 
-  const sourceLang = cliConfig?.sourceLanguage ?? 'en';
   // The default path names "en"; extract and upload use the source language's folder instead.
-  const localeOutputPath = await resolveSourceFile(root, configuredPath, sourceLang);
+  if (!vue) localeOutputPath = await resolveSourceFile(root, localeOutputPath, sourceLang);
   const sourceFilePath = path.resolve(root, localeOutputPath);
 
   if (!fs.existsSync(sourceFilePath)) {
@@ -240,10 +260,17 @@ export async function validateCommand(args: ParsedArgs = {}, repoRoot = process.
   if (typeof langArg === 'string') {
     targetLanguages = langArg.split(',').map(s => s.trim()).filter(Boolean);
   } else if (Array.isArray(cliConfig?.targetLanguages)) {
-    targetLanguages = cliConfig.targetLanguages;
+    // A one-run Vue source override can also be a saved target.
+    targetLanguages = vue
+      ? cliConfig.targetLanguages.filter((language) => language.toLowerCase() !== sourceLang.toLowerCase())
+      : cliConfig.targetLanguages;
   }
 
-  if (targetLanguages.length === 0) {
+  if (targetLanguages.length === 0 && vue) {
+    targetLanguages = detection.foundLocaleFiles
+      .filter((file) => path.dirname(file) === path.dirname(localeOutputPath) && file !== localeOutputPath)
+      .map((file) => vueLocaleCode(file)!);
+  } else if (targetLanguages.length === 0) {
     // Auto-detect: look for sibling locale directories
     const localeDir = path.dirname(sourceFilePath);
     const parentDir = path.dirname(localeDir);
@@ -285,7 +312,9 @@ export async function validateCommand(args: ParsedArgs = {}, repoRoot = process.
   const languageResults: ValidationResult['languages'] = [];
 
   for (const lang of targetLanguages) {
-    const targetFilePath = path.join(localeParentDir, lang, localeBasename);
+    const targetFilePath = vue
+      ? path.resolve(root, vueLocalePath(localeOutputPath, lang))
+      : path.join(localeParentDir, lang, localeBasename);
 
     if (!fs.existsSync(targetFilePath)) {
       // Entire language file missing

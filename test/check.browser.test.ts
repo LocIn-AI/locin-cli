@@ -52,6 +52,59 @@ describeBrowser('scanPage: text clipped by overflow hidden', () => {
     expect(s.issues[0].overflowPx).toBeGreaterThan(20);
   });
 
+  it('reports each button that clips its label, including a span inside a flex button', async () => {
+    const s = await scanHtml(
+      '<style>button{width:150px;white-space:nowrap;overflow:hidden;padding:8px 12px;font:16px Arial}.flex{display:flex}</style>' +
+        '<button id="plain">Änderungen speichern</button>' +
+        '<button id="flex" class="flex"><span>Änderungen speichern</span></button>' +
+        '<button id="save" class="flex"><span id="label" style="min-width:0">Änderungen speichern</span></button>' +
+        '<button id="fits" class="flex"><span>Speichern</span></button>',
+    );
+    expect(s.issues).toHaveLength(3);
+    expect(s.issues).toMatchObject([
+      { check: 'text-clipped', selector: '#plain', axis: 'x' },
+      { check: 'text-clipped', selector: '#flex', axis: 'x' },
+      { check: 'text-clipped', selector: '#save', axis: 'x' },
+    ]);
+  });
+
+  it('keeps independent truncation and overflow findings on flex labels', async () => {
+    const s = await scanHtml(
+      '<style>button{display:flex;width:150px;white-space:nowrap;overflow:hidden;font:16px Arial;text-align:left}</style>' +
+        '<button><span id="ellipsis" style="overflow:hidden;text-overflow:ellipsis">Änderungen speichern</span></button>' +
+        '<button id="other"><span id="short" style="width:10px">OK</span><span>Änderungen speichern</span></button>',
+    );
+    expect(s.issues).toMatchObject([
+      { check: 'text-truncated', selector: '#ellipsis', axis: 'x' },
+      { check: 'text-clipped', selector: '#other', axis: 'x' },
+      { check: 'text-overflow', selector: '#short', axis: 'x' },
+    ]);
+  });
+
+  it('leaves hidden, ignored, positioned and independently scrolling flex children out of the label', async () => {
+    const s = await scanHtml(
+      '<style>button{display:inline-flex;position:relative;width:80px;white-space:nowrap;overflow:hidden}</style>' +
+        '<button><span style="opacity:0">Änderungen speichern</span></button>' +
+        '<button><span class="skip">Änderungen speichern</span></button>' +
+        '<button><span style="position:absolute">Änderungen speichern</span></button>' +
+        '<button><span style="overflow:auto">Änderungen speichern</span></button>',
+      { ignore: ['.skip'] },
+    );
+    expect(s.issues).toEqual([]);
+  });
+
+  it('measures only visible, non-ignored text nested inside a flex label', async () => {
+    const s = await scanHtml(
+      '<style>button{display:flex;width:150px;white-space:nowrap;overflow:hidden;padding:8px 12px;font:16px Arial}</style>' +
+        '<button id="hidden"><span><b style="opacity:0">Änderungen speichern</b></span></button>' +
+        '<button id="ignored"><span><b class="skip">Änderungen speichern</b></span></button>' +
+        '<button id="fits"><span style="min-width:0">OK<b class="skip">Änderungen speichern</b></span></button>' +
+        '<button id="visible"><span><i style="display:contents"><b>Änderungen speichern</b></i></span></button>',
+      { ignore: ['.skip'] },
+    );
+    expect(s.issues).toMatchObject([{ check: 'text-clipped', selector: '#visible', axis: 'x' }]);
+  });
+
   it('flags text cut vertically by a fixed height', async () => {
     const s = await scanHtml('<div id="d" style="width:120px;height:20px;overflow:hidden">Eine sehr lange Beschreibung, die umbricht</div>');
     expect(s.issues).toMatchObject([{ check: 'text-clipped', axis: 'y' }]);
@@ -276,6 +329,12 @@ describe('locin check argument errors (no browser needed)', () => {
     const r = await runCli(['check', '--json'], os.tmpdir());
     expect(r.code).toBe(3);
     expect(JSON.parse(r.stdout)).toMatchObject({ ok: false, error: expect.stringMatching(/Missing --url/) });
+  });
+
+  it('rejects --omit-source-prefix without a path-prefix locale strategy', async () => {
+    const r = await runCli(['check', '--url', 'http://localhost:1', '--omit-source-prefix', '--json'], os.tmpdir());
+    expect(r.code).toBe(3);
+    expect(JSON.parse(r.stdout)).toMatchObject({ ok: false, error: '--omit-source-prefix requires --locale-param path-prefix' });
   });
 
   it('exits 3 on a bad viewport', async () => {

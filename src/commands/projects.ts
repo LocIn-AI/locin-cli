@@ -12,7 +12,7 @@ import {
 import { withAuthenticatedApiClient } from '../services/api/session';
 import { readCliConfig, writeCliConfig } from '../services/fs/config';
 import { toErrorMessage } from '../utils/errors';
-import { isJsonMode, logHuman, logError } from '../cli/output';
+import { isJsonMode, logHuman, logError, CommandFailure } from '../cli/output';
 import { EXIT_AUTH_FAILURE } from '../cli/exitCodes';
 
 type ProjectSummary = {
@@ -522,8 +522,9 @@ export async function projectsCommand(args: ParsedArgs = {}, repoRoot = process.
     );
   } catch (error) {
     if (error instanceof DeviceAuthorizationError) {
-      logError(pc.red(error.code === 'auth_failed' && error.message ? error.message : 'Authentication failed. Run: locin auth login'));
-      process.exit(EXIT_AUTH_FAILURE);
+      const message = error.code === 'auth_failed' && error.message ? error.message : 'Authentication failed. Run: locin auth login';
+      logError(pc.red(message));
+      return new CommandFailure(EXIT_AUTH_FAILURE, message);
     }
 
     const status = getStatusCode(error);

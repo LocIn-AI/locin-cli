@@ -187,11 +187,20 @@ Creates or updates `.locin-cli.json` in the repo root.
 
 ### `analyze`
 
-Detects i18next and scans for untranslated strings.
+Detects i18next and scans for untranslated strings. For vue-i18n, reports detected JSON locale files without modifying the application.
 
 - `--fix` — autofix safe findings.
 - `--deep`, `--deep-scan` — run a server-classified Pass 2 (requires Pro plan + `projectId` + auth).
 - `--accept-cloud-classifier` — grant and persist cloud-classifier consent.
+
+
+#### Existing vue-i18n JSON projects
+
+A project declaring `vue-i18n` in its dependencies or devDependencies (without i18next) can use existing JSON message files named by language, such as `locales/en.json`, `messages/en.json` or `src/i18n/en.json`. Flat keys and nested JSON objects are sent unchanged. Use `locin analyze` to list the detected files; `locin flow` skips i18next scanning, setup and extraction and operates on the existing locales.
+
+The default source language is `en`; pass `--source <lang>` to upload, export, validate or flow to select a different source, or set `sourceLanguage` in `.locin-cli.json`. Only upload persists a source override in the configuration. If several source files match, select one by setting `localeOutputPath` to its path in that config. Upload sends only that source JSON. Export maps the source resource returned by the API to sibling files like `de.json` and `fr.json`, and validation reads the same layout. For mixed projects containing i18next, the existing i18next behavior takes precedence.
+
+This first adapter supports one JSON file per language in the selected locale directory. It does not generate Vue configuration, extract keys from Vue templates, rewrite Vue strings, perform Vue-specific message-syntax validation, or support YAML, inline SFC messages, next-intl or react-intl.
 
 ### `extract`
 
@@ -346,6 +355,7 @@ Flags:
 - `--locales de,ja,ar,en-XA` — default: `sourceLanguage` + `targetLanguages` from `.locin-cli.json`. The source locale is always rendered first, as the baseline for `untranslated`.
 - `--source-locale <code>` — default `sourceLanguage` from the config, or `en`.
 - `--locale-param` — how the app picks a locale: `query:lng` (default, `?lng=de`), `path-prefix` (`/de/pricing`), `cookie:NAME` (e.g. `cookie:NEXT_LOCALE`), `header` (`Accept-Language`), or `none`. The browser locale is set to the locale in every mode.
+- `--omit-source-prefix` — with `--locale-param path-prefix`, leave the source locale unprefixed and prefix all other locales (off by default). For example, `locin check --url http://localhost:3000 --pages /pricing --source-locale en --locales en,de,ja --locale-param path-prefix --omit-source-prefix` checks `/pricing`, `/de/pricing`, and `/ja/pricing`.
 - `--viewport 1280x800,390x844` — default `1280x800`.
 - `--auth-state storage.json` — a Playwright storage state (cookies, localStorage) for pages behind a login.
 - `--out <dir>` — default `locin-check`. Earlier reports and shots there are replaced.
@@ -553,7 +563,7 @@ locin validate --languages tr,de,fr --min-coverage 95 --ci
 | --- | --- |
 | `0` | Success. |
 | `1` | General error: a failed translation job (`translate --wait`), a failed `flow` step, rejected translations (`agent submit`), findings at or above `--fail-on` (`check`), a failed `improve` job or document translation, a network or API error. |
-| `2` | Authentication failure, or a request the API refused with 403 (`improve`, `style`, `documents`, `store`: plan limit, missing key scope). |
+| `2` | Authentication failure, or a request the API refused with 403 (plan limit, missing key scope, no access). The error carries the API's reason. |
 | `3` | Validation failed (`validate`, or `flow` when `validate` is its only failed step), a missing or invalid argument, `check` without Playwright/Chromium installed, or a request the API refused as invalid (`store`: nothing to export, a field over the store limit). |
 
 With `--json` or `--ci`, stdout holds exactly one JSON result, `{ "ok": ..., "command": ..., "data"/"error": ... }`, and `ok` is `false` whenever the exit code is not `0`.

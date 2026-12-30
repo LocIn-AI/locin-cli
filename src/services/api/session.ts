@@ -1,4 +1,5 @@
 import type { AxiosInstance } from 'axios';
+import { apiErrorReason } from '../../utils/errors';
 import { createApiClient, DEFAULT_API_BASE_URL } from './client';
 import {
   DeviceAuthorizationError,
@@ -22,9 +23,23 @@ function getHttpStatus(error: unknown): number | undefined {
   return candidate?.response?.status;
 }
 
-function isUnauthorizedError(error: unknown) {
-  const status = getHttpStatus(error);
-  return status === 401 || status === 403;
+/**
+ * A 403 is a plan limit, a missing key scope, a dashboard-only endpoint or missing project access, and
+ * only the API's message says which. A new login fixes none of them.
+ */
+function forbiddenError(error: unknown) {
+  const reason = apiErrorReason(error)?.replace(/[.\s]+$/, '');
+  let message = 'LocIn refused the request (403) without giving a reason. Check your access to the project, your plan and, for an API key, its scopes.';
+  if (reason) {
+    message = `LocIn refused the request (403): ${reason}.`;
+    if (/limit reached|insufficient (tokens|credits)|free plan includes/i.test(reason)) {
+      message += ' See your plan and credits at https://app.locin.dev.';
+    } else if (/missing required scopes: |endpoint requires: /i.test(reason)) {
+      message += ' Create a key with that scope at https://app.locin.dev (Settings > Developer).';
+    }
+  }
+  // Commands print the message of an auth_failed error and exit 2, the documented code for a 403.
+  return new DeviceAuthorizationError('auth_failed', message);
 }
 
 function isSessionExpired(session: CliAuthSession) {
@@ -137,30 +152,33 @@ export async function withAuthenticatedApiClient<T>(
   try {
     return await task(first.client);
   } catch (error) {
-    if (!isUnauthorizedError(error)) {
-      throw error;
-    }
+    const status = getHttpStatus(error);
+    if (status === 403) throw forbiddenError(error);
+    if (status !== 401) throw error;
 
     // An API key (first.session is null) or a non-interactive run (CI) can't be fixed by a
     // browser login; starting the device flow there just polls for minutes before failing.
     if (first.session === null || options.interactive === false || process.env.CI) {
-      const status = getHttpStatus(error);
       throw new DeviceAuthorizationError(
         'auth_failed',
         first.session === null
-          ? `The API key was rejected (${status}). Check LOCIN_API_KEY and that the key has the scope this command needs.`
+          ? `The API key was rejected (${status}). Check --token or LOCIN_API_KEY.`
           : `Authentication failed (${status}). Run "locin auth" on your machine, or set LOCIN_API_KEY in CI.`,
       );
     }
 
+    const loginFailed = () =>
+      new DeviceAuthorizationError('auth_failed', 'Authentication failed. Please start authentication again and retry.');
+    const retried = await authenticateCli(options).catch(() => {
+      throw loginFailed();
+    });
     try {
-      const retried = await authenticateCli(options);
       return await task(retried.client);
-    } catch {
-      throw new DeviceAuthorizationError(
-        'auth_failed',
-        'Authentication failed. Please start authentication again and retry.',
-      );
+    } catch (retryError) {
+      const retryStatus = getHttpStatus(retryError);
+      if (retryStatus === 403) throw forbiddenError(retryError);
+      if (retryStatus === 401) throw loginFailed();
+      throw retryError;
     }
   }
 }

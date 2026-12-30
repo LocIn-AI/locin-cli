@@ -82,7 +82,10 @@ async function resolveOptions(args: ParsedArgs, repoRoot: string): Promise<Omit<
     pages,
     locales,
     sourceLocale,
-    localeParam: parseLocaleParam(str(args['locale-param'])),
+    localeParam: parseLocaleParam(
+      str(args['locale-param']),
+      (args['omit-source-prefix'] === true || args['omit-source-prefix'] === 'true') ? sourceLocale : undefined,
+    ),
     viewports: parseViewports(args.viewport ?? args.viewports),
     authState,
     outDir: path.resolve(process.cwd(), str(args.out) ?? 'locin-check'),

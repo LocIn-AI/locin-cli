@@ -139,7 +139,19 @@ export function scanPage(options: ScanOptions): PageScan {
     return d === 'inline' || d === 'contents';
   };
 
-  /** Text nodes of `el` reachable through inline-level elements only. */
+  // Flex layout turns even an inline label into a block. Only include in-flow
+  // labels that let the button itself handle clipping.
+  const isFlexLabel = (button: Element, child: Element) => {
+    if (button.tagName !== 'BUTTON') return false;
+    const display = style(button).display;
+    if (display !== 'flex' && display !== 'inline-flex') return false;
+    const cs = style(child);
+    return cs.display === 'block' && cs.position !== 'absolute' && cs.position !== 'fixed'
+      && cs.overflowX === 'visible' && cs.overflowY === 'visible'
+      && !ignored(child) && isVisible(child, child.getBoundingClientRect());
+  };
+
+  /** Text nodes of `el` and its inline children or direct flex labels. */
   const inlineTextNodes = (el: Element): Text[] => {
     const nodes: Text[] = [];
     const walk = (node: Element) => {
@@ -148,7 +160,15 @@ export function scanPage(options: ScanOptions): PageScan {
           if ((child.textContent ?? '').trim()) nodes.push(child as Text);
         } else if (child.nodeType === 1) {
           const c = child as Element;
-          if (!SKIP_TAGS.has(c.tagName) && isInlineLevel(c)) walk(c);
+          if (SKIP_TAGS.has(c.tagName)) continue;
+          if (isInlineLevel(c)) {
+            if (ignored(c)) continue;
+            // A display:contents wrapper has no box of its own to measure.
+            if (style(c).display !== 'contents' && !isVisible(c, c.getBoundingClientRect())) continue;
+            walk(c);
+          } else if (node === el && isFlexLabel(el, c)) {
+            walk(c);
+          }
         }
       }
     };
@@ -181,6 +201,7 @@ export function scanPage(options: ScanOptions): PageScan {
   const items: TextItem[] = [];
   const issues: LayoutIssue[] = [];
   const itemIds = new Map<Element, number>();
+  const reportedButtons = new Map<Element, { left: number; right: number }>();
   const all = document.body ? Array.from(document.body.querySelectorAll('*')) : [];
 
   const nearestItem = (el: Element) => {
@@ -227,7 +248,7 @@ export function scanPage(options: ScanOptions): PageScan {
       items.push({ id, parent: nearestItem(el), selector: selectorFor(el), ownText: own, text: inner.slice(0, 300), noTranslate, inCode, source: 'text', rect: docRect(r) });
     }
 
-    // ── Layout: only boxes that hold text (directly or through inline children) ──
+    // ── Layout: only boxes that hold text ──
     if (isInlineLevel(el)) continue;
     const box = textBox(el);
     if (!box) continue;
@@ -247,6 +268,7 @@ export function scanPage(options: ScanOptions): PageScan {
     const outBottom = box.bottom - padBottom;
     const clamp = (cs as CSSStyleDeclaration & { webkitLineClamp?: string }).webkitLineClamp;
 
+    const before = issues.length;
     if (cs.textOverflow === 'ellipsis' && tooWide && clipsX && outRight > 1) {
       issues.push({ check: 'text-truncated', selector: selectorFor(el), text: label, rect: docRect(r), overflowPx: round(outRight), axis: 'x' });
     } else if (clamp && clamp !== 'none' && tooTall) {
@@ -256,8 +278,16 @@ export function scanPage(options: ScanOptions): PageScan {
     } else if (tooTall && clipsY && outBottom > 2) {
       issues.push({ check: 'text-clipped', selector: selectorFor(el), text: label, rect: docRect(r), overflowPx: round(outBottom), axis: 'y' });
     } else if (tooWide && cs.overflowX === 'visible' && (box.right > r.right + 1 || box.left < r.left - 1)) {
+      // A shrinking flex label can overflow both itself and the button. Only
+      // suppress it if this label crosses the button's already reported edge.
+      const parent = el.parentElement;
+      const bounds = parent && reportedButtons.get(parent);
+      if (parent && bounds && isFlexLabel(parent, el) && (box.right > bounds.right + 1 || box.left < bounds.left - 1)) continue;
       const out = Math.max(box.right - r.right, r.left - box.left);
       issues.push({ check: 'text-overflow', selector: selectorFor(el), text: label, rect: docRect(r), overflowPx: round(out), axis: 'x' });
+    }
+    if (el.tagName === 'BUTTON' && issues.length > before && issues[before].axis === 'x') {
+      reportedButtons.set(el, clipsX ? { left: padLeft, right: padRight } : r);
     }
   }
 

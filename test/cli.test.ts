@@ -174,6 +174,37 @@ describe('validate', () => {
     expect(out.data.issues[0].type).toBe('placeholder_mismatch');
   });
 
+  it('reports a missing occurrence of an unnumbered printf placeholder without reducing key coverage', async () => {
+    const dir = fixture({
+      ...validateConfig,
+      'locales/en/translation.json': { trip: 'From %s to %s' },
+      'locales/tr/translation.json': { trip: '%s kalkışlı' },
+    });
+    const r = await run(['validate', '--languages', 'tr', '--json'], dir);
+    expect(r.code).toBe(3);
+    expect(singleJson(r.stdout)).toMatchObject({
+      ok: false,
+      data: {
+        languages: [{ code: 'tr', coverage: 100, errors: 1 }],
+        issues: [{
+          type: 'placeholder_mismatch', severity: 'error', key: 'trip',
+          message: 'Placeholder %s from source is missing in tr translation',
+        }],
+      },
+    });
+  });
+
+  it('accepts matching printf counts and ignores escaped and ordinary percentages', async () => {
+    const dir = fixture({
+      ...validateConfig,
+      'locales/en/translation.json': { trip: '{{name}}: %s to %s, %%s, 100% sure' },
+      'locales/de/translation.json': { trip: '{{name}}: %s nach %s, ganz sicher' },
+    });
+    const r = await run(['validate', '--ci'], dir);
+    expect(r.code).toBe(0);
+    expect(singleJson(r.stdout).data.issues).toEqual([]);
+  });
+
   it('--ci exits 0 and prints one ok:true result when everything passes', async () => {
     const dir = fixture({ ...validateConfig, 'locales/de/translation.json': { greeting: 'Hallo {{name}}', title: 'Einstellungen' } });
     const r = await run(['validate', '--ci'], dir);
@@ -441,6 +472,203 @@ describe('flow', () => {
     expect(r.code).toBe(3);
     expect(singleJson(r.stdout)).toMatchObject({ ok: false, command: 'flow' });
   });
+});
+
+// Copy the fixture so commands cannot mutate the checked-in example.
+function vueFixture() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'locin-vue-i18n-'));
+  fs.cpSync(path.resolve(__dirname, 'fixtures/vue-i18n-app'), dir, { recursive: true });
+  return dir;
+}
+
+describe('vue-i18n JSON locales', () => {
+  it('detects vue-i18n and reports its locale files without bootstrapping i18next', async () => {
+    const dir = vueFixture();
+    const before = fs.readFileSync(path.join(dir, 'package.json'), 'utf8');
+    const r = await run(['analyze', '--yes', '--ci', '--api-base-url', baseUrl], dir);
+    expect(r.code).toBe(0);
+    expect(r.stderr).toContain('vue-i18n dependency: yes');
+    expect(r.stderr).toContain('locale files: 2');
+    expect(fs.readFileSync(path.join(dir, 'package.json'), 'utf8')).toBe(before);
+    expect(requests).toHaveLength(0);
+  });
+
+  it('flow uses existing locales without creating i18next setup or extracted files', async () => {
+    const dir = vueFixture();
+    const before = fs.readFileSync(path.join(dir, 'package.json'), 'utf8');
+    const source = fs.readFileSync(path.join(dir, 'src/i18n/en.json'), 'utf8');
+    const r = await run(['flow', '--ci', '--api-base-url', baseUrl], dir);
+    expect(r.code).toBe(0);
+    expect(r.stderr).toContain('vue-i18n');
+    expect(fs.readFileSync(path.join(dir, 'package.json'), 'utf8')).toBe(before);
+    expect(fs.readFileSync(path.join(dir, 'src/i18n/en.json'), 'utf8')).toBe(source);
+    expect(fs.existsSync(path.join(dir, 'locales'))).toBe(false);
+    expect(requests).toHaveLength(0);
+  });
+
+  it('uploads only the selected source-language JSON and exports back to sibling locale files', async () => {
+    const dir = vueFixture();
+    routes.set('POST /api/v1/projects/42/strings/upload', () => ({ body: {} }));
+    routes.set('GET /api/v1/projects/42', () => ({ body: { id: 42, files: ['en.json'] } }));
+    const zip = new AdmZip();
+    zip.addFile('de/en.json', Buffer.from('{"welcome":{"title":"Guten Tag"},"menu.settings":"Einstellungen"}'));
+    routes.set('POST /api/v1/projects/42/export', () => ({ body: zip.toBuffer() }));
+    const source = fs.readFileSync(path.join(dir, 'src/i18n/en.json'), 'utf8');
+    const flags = ['--project-id', '42', '--ci', '--api-base-url', baseUrl];
+    const upload = await run(['upload', ...flags], dir);
+    expect(upload.code).toBe(0);
+    expect(singleJson(upload.stdout)).toMatchObject({ ok: true, data: { uploadedFiles: 1 } });
+    expect(requests).toHaveLength(1);
+    expect(requests[0]!.body).toContain('filename="en.json"');
+    expect(requests[0]!.body).toContain('Welcome');
+    expect(requests[0]!.body).not.toContain('Willkommen');
+    const exp = await run(['export', ...flags, '--languages', 'de'], dir);
+    expect(exp.code).toBe(0);
+    expect(singleJson(exp.stdout)).toMatchObject({ ok: true, data: { writtenFiles: ['src/i18n/de.json'] } });
+    expect(JSON.parse(fs.readFileSync(path.join(dir, 'src/i18n/de.json'), 'utf8'))).toEqual({ welcome: { title: 'Guten Tag' }, 'menu.settings': 'Einstellungen' });
+    expect(fs.readFileSync(path.join(dir, 'src/i18n/en.json'), 'utf8')).toBe(source);
+    expect(fs.existsSync(path.join(dir, 'locales'))).toBe(false);
+  });
+
+  it('recognizes devDependencies and messages/ while ignoring non-locale files', async () => {
+    const dir = fixture({
+      'package.json': { name: 'vue', devDependencies: { 'vue-i18n': '^11.0.0' } },
+      'messages/en.json': { greeting: 'Hello' },
+      'messages/de.json': { greeting: 'Hallo' },
+      'messages/settings.json': {},
+      'messages/fr.yaml': 'greeting: Bonjour',
+    });
+    const r = await run(['analyze', '--ci', '--api-base-url', baseUrl], dir);
+    expect(r.code).toBe(0);
+    expect(r.stderr).toContain('vue-i18n dependency: yes');
+    expect(r.stderr).toContain('locale files: 2');
+    expect(r.stderr).not.toContain('settings.json');
+    expect(requests).toHaveLength(0);
+  });
+
+  it('fails an ambiguous source without calling the API, and respects an explicitly configured locale file', async () => {
+    const dir = vueFixture();
+    fs.mkdirSync(path.join(dir, 'locales'));
+    fs.writeFileSync(path.join(dir, 'locales/en.json'), '{"title":"Other messages"}');
+    const flags = ['--project-id', '42', '--ci', '--api-base-url', baseUrl];
+    const ambiguous = await run(['upload', ...flags], dir);
+    expect(ambiguous.code).not.toBe(0);
+    expect(ambiguous.stderr).toContain('Multiple vue-i18n JSON locales');
+    expect(requests).toHaveLength(0);
+    fs.writeFileSync(path.join(dir, '.locin-cli.json'), JSON.stringify({ localeOutputPath: 'src/i18n/en.json' }));
+    routes.set('POST /api/v1/projects/42/strings/upload', () => ({ body: {} }));
+    const selected = await run(['upload', ...flags], dir);
+    expect(selected.code).toBe(0);
+    expect(requests).toHaveLength(1);
+    expect(requests[0]!.body).toContain('Welcome');
+    expect(requests[0]!.body).not.toContain('Other messages');
+  });
+
+  it('uses existing Vue locale files in validation and the full mocked flow', async () => {
+    const dir = vueFixture();
+    const zip = new AdmZip();
+    zip.addFile('de/en.json', Buffer.from('{"welcome":{"title":"Guten Tag"},"menu.settings":"Einstellungen"}'));
+    routes.set('POST /api/v1/projects/42/strings/upload', () => ({ body: {} }));
+    routes.set('GET /api/v1/projects/42', () => ({ body: { id: 42, files: ['en.json'] } }));
+    routes.set('POST /api/v1/projects/42/translate/batch', () => ({ status: 201, body: { jobId: 'vue-job' } }));
+    routes.set('GET /api/v1/jobs/vue-job', () => ({ body: { id: 'vue-job', status: 'completed' } }));
+    routes.set('POST /api/v1/projects/42/export', () => ({ body: zip.toBuffer() }));
+    const initial = await run(['validate', '--ci', '--api-base-url', baseUrl], dir);
+    expect(initial.code).toBe(0);
+    expect(singleJson(initial.stdout)).toMatchObject({ ok: true, data: { passed: true } });
+    const r = await run(['flow', '--full', '--project-id', '42', '--languages', 'de', '--ci', '--api-base-url', baseUrl], dir);
+    expect(r.code).toBe(0);
+    expect(singleJson(r.stdout)).toMatchObject({ ok: true, data: { success: true } });
+    expect(requests.find((entry) => entry.url.endsWith('/translate/batch'))?.body).toMatchObject({ fileNames: ['en.json'], languages: ['de'] });
+    expect(requests.find((entry) => entry.url.endsWith('/export'))?.body).toMatchObject({ fileNames: ['en.json'], languages: ['de'] });
+    expect(fs.existsSync(path.join(dir, 'locales'))).toBe(false);
+  });
+
+  it('uses an explicit source consistently in a partial flow without uploading', async () => {
+    const dir = vueFixture();
+    fs.writeFileSync(path.join(dir, 'src/i18n/en.json'), '{"welcome":{"title":"Welcome"},"enOnly":"English only"}');
+    fs.writeFileSync(path.join(dir, 'src/i18n/de.json'), '{"welcome":{"title":"Willkommen"},"deOnly":"Nur Deutsch"}');
+    const en = fs.readFileSync(path.join(dir, 'src/i18n/en.json'), 'utf8');
+    const de = fs.readFileSync(path.join(dir, 'src/i18n/de.json'), 'utf8');
+    routes.set('GET /api/v1/projects/42', () => ({ body: { id: 42, files: ['en.json', 'de.json'] } }));
+    routes.set('POST /api/v1/projects/42/translate/batch', () => ({ status: 201, body: { jobId: 'vue-partial' } }));
+    routes.set('POST /api/v1/projects/42/export', (body) => {
+      const zip = new AdmZip();
+      zip.addFile(`fr/${body.fileNames[0]}`, Buffer.from('{"welcome":{"title":"Bienvenue"},"deOnly":"Allemand seulement"}'));
+      return { body: zip.toBuffer() };
+    });
+    const r = await run([
+      'flow', '--translate', '--export', '--validate', '--source', 'de',
+      '--project-id', '42', '--languages', 'fr', '--ci', '--api-base-url', baseUrl,
+    ], dir);
+    expect(r.code).toBe(0);
+    expect(requests.find((entry) => entry.url.endsWith('/translate/batch'))?.body).toMatchObject({ fileNames: ['de.json'], languages: ['fr'] });
+    expect(requests.find((entry) => entry.url.endsWith('/export'))?.body).toMatchObject({ fileNames: ['de.json'], languages: ['fr'] });
+    expect(requests.some((entry) => entry.url.endsWith('/strings/upload'))).toBe(false);
+    expect(JSON.parse(fs.readFileSync(path.join(dir, 'src/i18n/fr.json'), 'utf8'))).toEqual({ welcome: { title: 'Bienvenue' }, deOnly: 'Allemand seulement' });
+    expect(fs.readFileSync(path.join(dir, 'src/i18n/en.json'), 'utf8')).toBe(en);
+    expect(fs.readFileSync(path.join(dir, 'src/i18n/de.json'), 'utf8')).toBe(de);
+    expect(JSON.parse(fs.readFileSync(path.join(dir, '.locin-cli.json'), 'utf8')).sourceLanguage).toBe('en');
+    const validation = await run(['validate', '--source-language', 'de', '--languages', 'fr', '--ci', '--api-base-url', baseUrl], dir);
+    expect(singleJson(validation.stdout)).toMatchObject({ ok: true, data: { sourceLanguage: 'de', passed: true } });
+  });
+
+  it('validates sibling Vue locales when the effective source is the only saved target', async () => {
+    const config = { sourceLanguage: 'en', targetLanguages: ['de'], localeOutputPath: 'locales/en.json' };
+    const dir = fixture({
+      'package.json': { name: 'vue', dependencies: { 'vue-i18n': '^11.0.0' } },
+      '.locin-cli.json': config,
+      'locales/de.json': { title: 'Titel', button: 'Knopf' },
+      'locales/en.json': { title: 'Title' },
+    });
+    const saved = fs.readFileSync(path.join(dir, '.locin-cli.json'), 'utf8');
+    const r = await run(['validate', '--ci', '--source', 'de', '--api-base-url', baseUrl], dir);
+    expect(r.code).toBe(3);
+    const out = singleJson(r.stdout);
+    expect(out).toMatchObject({ ok: false, data: { sourceLanguage: 'de', passed: false, languages: [{ code: 'en', coverage: 50 }] } });
+    expect(out.data.issues).toContainEqual(expect.objectContaining({ type: 'missing_key', language: 'en', key: 'button' }));
+    const explicit = await run(['validate', '--ci', '--source', 'de', '--languages', 'en', '--api-base-url', baseUrl], dir);
+    expect(explicit.code).toBe(3);
+    expect(singleJson(explicit.stdout).data).toEqual(out.data);
+    expect(fs.readFileSync(path.join(dir, '.locin-cli.json'), 'utf8')).toBe(saved);
+    expect(requests).toHaveLength(0);
+  });
+
+  it('removes the effective source from saved Vue targets without adding other siblings', async () => {
+    const config = { sourceLanguage: 'en', targetLanguages: ['DE', 'fr'], localeOutputPath: 'locales/en.json' };
+    const dir = fixture({
+      'package.json': { name: 'vue', dependencies: { 'vue-i18n': '^11.0.0' } },
+      '.locin-cli.json': config,
+      'locales/de.json': { title: 'Titel', button: 'Knopf' },
+      'locales/en.json': { title: 'Title' },
+      'locales/fr.json': { title: 'Titre', button: 'Bouton' },
+    });
+    const r = await run(['validate', '--ci', '--source', 'de', '--api-base-url', baseUrl], dir);
+    expect(r.code).toBe(0);
+    expect(singleJson(r.stdout)).toMatchObject({ ok: true, data: { sourceLanguage: 'de', passed: true, languages: [{ code: 'fr', coverage: 100 }] } });
+    expect(JSON.parse(fs.readFileSync(path.join(dir, '.locin-cli.json'), 'utf8'))).toEqual(config);
+    expect(requests).toHaveLength(0);
+  });
+
+  it('keeps existing i18next directory-based locale upload and export behavior', async () => {
+    const dir = fixture({
+      'package.json': { name: 'mixed', dependencies: { i18next: '^23.0.0', 'react-i18next': '^15.0.0', 'vue-i18n': '^11.0.0' } },
+      'locales/en/translation.json': { title: 'Hello' },
+      'locales/de/translation.json': { title: 'Hallo' },
+    });
+    routes.set('POST /api/v1/projects/42/strings/upload', () => ({ body: {} }));
+    routes.set('GET /api/v1/projects/42', () => ({ body: { id: 42, files: ['translation.json'] } }));
+    const zip = new AdmZip();
+    zip.addFile('de/translation.json', Buffer.from('{"title":"Guten Tag"}'));
+    routes.set('POST /api/v1/projects/42/export', () => ({ body: zip.toBuffer() }));
+    const flags = ['--project-id', '42', '--ci', '--api-base-url', baseUrl];
+    const upload = await run(['upload', ...flags], dir);
+    expect(singleJson(upload.stdout)).toMatchObject({ ok: true, data: { uploadedFiles: 1 } });
+    const exp = await run(['export', ...flags, '--languages', 'de'], dir);
+    expect(singleJson(exp.stdout)).toMatchObject({ ok: true, data: { writtenFiles: ['locales/de/translation.json'] } });
+    expect(JSON.parse(fs.readFileSync(path.join(dir, 'locales/de/translation.json'), 'utf8'))).toEqual({ title: 'Guten Tag' });
+  });
+
 });
 
 describe('agent', () => {
@@ -757,6 +985,94 @@ describe('documents', () => {
     expect((await run(['documents', 'download', 'd0c', '--ci'], fixture({}))).code).toBe(3);
     expect((await run(['documents', 'sync', '--ci'], fixture({}))).code).toBe(3);
   });
+});
+
+describe('refused requests', () => {
+  const LIMIT = { message: 'Translation limit reached (200). Upgrade your plan for unlimited translations.', error: 'Forbidden', statusCode: 403 };
+  const args = () => ['--project-id', '42', '--ci', '--api-base-url', baseUrl];
+  const files = { 'locales/en/translation.json': { save: 'Save' } };
+  const cases = [
+    ['translate', ['translate', '--languages', 'de'], 'POST /api/v1/projects/42/translate/batch'],
+    ['upload', ['upload'], 'POST /api/v1/projects/42/strings/upload'],
+    ['export', ['export', '--languages', 'de'], 'POST /api/v1/projects/42/export'],
+    ['project', ['project', 'list'], 'GET /api/v1/projects'],
+    ['agent', ['agent', 'prepare', '--languages', 'de'], 'POST /api/v1/projects/42/agent/prepare'],
+  ] as const;
+
+  it.each(cases)('%s: a plan limit exits 2 with the API reason in one result, after one request', async (command, argv, route) => {
+    routes.set('GET /api/v1/projects/42', () => ({ body: { id: 42, files: [] } }));
+    routes.set(route, () => ({ status: 403, body: LIMIT }));
+    const r = await run([...argv, ...args()], fixture(files));
+    expect(r.code).toBe(2);
+    const out = singleJson(r.stdout);
+    expect(out).toMatchObject({ ok: false, command });
+    expect(out.error).toContain('Translation limit reached (200)');
+    expect(out.error).not.toContain('rejected');
+    expect(requests.filter((q) => `${q.method} ${q.url}` === route)).toHaveLength(1);
+  });
+
+  it.each(cases)('%s: a bad key exits 2 and blames the key', async (command, argv, route) => {
+    routes.set('GET /api/v1/projects/42', () => ({ body: { id: 42, files: [] } }));
+    routes.set(route, () => ({ status: 401, body: { message: 'Unauthorized' } }));
+    const r = await run([...argv, ...args()], fixture(files));
+    expect(r.code).toBe(2);
+    expect(singleJson(r.stdout)).toMatchObject({ ok: false, command });
+    expect(singleJson(r.stdout).error).toContain('The API key was rejected (401)');
+  });
+
+  it('a network failure still exits 1 and is not called an authentication problem', async () => {
+    const r = await run(['translate', '--languages', 'de', '--project-id', '42', '--ci', '--api-base-url', 'http://127.0.0.1:1'], fixture({}));
+    expect(r.code).toBe(1);
+    expect(singleJson(r.stdout).error).toContain('ECONNREFUSED');
+  });
+
+  it('flow --ci reports the limit in its steps and asks for the translation once', async () => {
+    routes.set('GET /api/v1/projects/42', () => ({ body: { id: 42, files: [] } }));
+    routes.set('POST /api/v1/projects/42/strings/upload', () => ({ status: 201, body: {} }));
+    routes.set('POST /api/v1/projects/42/translate/batch', () => ({ status: 403, body: LIMIT }));
+    const dir = fixture({ ...files, 'package.json': { name: 'shop', dependencies: { i18next: '^25.0.0', 'react-i18next': '^16.0.0' } } });
+    const r = await run(['flow', '--upload', '--translate', '--languages', 'de', ...args()], dir);
+    expect(r.code).toBe(1);
+    const step = singleJson(r.stdout).data.steps.find((s: any) => s.label === 'translate');
+    expect(step.error).toContain('Translation limit reached (200)');
+    expect(requests.filter((q) => q.url.endsWith('/translate/batch'))).toHaveLength(1);
+  }, 30_000);
+
+  const flowFiles = {
+    ...files,
+    'package.json': { name: 'shop', dependencies: { i18next: '^25.0.0', 'react-i18next': '^16.0.0' } },
+    'src/main.ts': 'export const ready = true;\n',
+  };
+  const UPLOAD = 'POST /api/v1/projects/42/strings/upload';
+  const TRANSLATE = 'POST /api/v1/projects/42/translate/batch';
+
+  it.each([
+    ['a plan-limit 403', 403, LIMIT, 'Translation limit reached (200)'],
+    ['a permission 403', 403, { message: 'You need edit access to this project', error: 'Forbidden', statusCode: 403 }, 'You need edit access to this project'],
+    ['a 401', 401, { message: 'Unauthorized', statusCode: 401 }, 'The API key was rejected (401)'],
+  ])('flow --ci: %s on upload sends no translate or export request', async (_name, status, body, reason) => {
+    routes.set('GET /api/v1/projects/42', () => ({ body: { id: 42, files: [] } }));
+    routes.set(UPLOAD, () => ({ status, body }));
+    routes.set(TRANSLATE, () => ({ status: 201, body: { jobId: 'j1' } }));
+    const r = await run(['flow', '--upload', '--translate', '--export', '--languages', 'de', ...args()], fixture(flowFiles));
+    expect(requests.map((q) => `${q.method} ${q.url}`)).toEqual([UPLOAD]);
+    expect(r.code).toBe(1);
+    const out = singleJson(r.stdout);
+    expect(out).toMatchObject({ ok: false, command: 'flow', data: { success: false, failedSteps: ['upload'] } });
+    expect(out.data.steps.find((s: any) => s.label === 'upload').error).toContain(reason);
+  }, 30_000);
+
+  it('flow --ci translates after a successful upload', async () => {
+    routes.set('GET /api/v1/projects/42', () => ({ body: { id: 42, files: [] } }));
+    routes.set(UPLOAD, () => ({ status: 201, body: {} }));
+    routes.set(TRANSLATE, () => ({ status: 201, body: { jobId: 'j1' } }));
+    const r = await run(['flow', '--upload', '--translate', '--languages', 'de', ...args()], fixture(flowFiles));
+    expect(r.code).toBe(0);
+    const out = singleJson(r.stdout);
+    expect(out).toMatchObject({ ok: true, command: 'flow', data: { success: true } });
+    expect(out.data.steps.slice(-2)).toEqual([{ ok: true, label: 'upload' }, { ok: true, label: 'translate' }]);
+    expect(requests.filter((q) => q.method === 'POST').map((q) => `${q.method} ${q.url}`)).toEqual([UPLOAD, TRANSLATE]);
+  }, 30_000);
 });
 
 describe('unknown command', () => {

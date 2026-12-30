@@ -106,7 +106,7 @@ Check Command (visual QA; needs: npm i -D playwright && npx playwright install c
   locin check --url <base> [--pages /,/pricing | --pages-file pages.txt]
               [--locales de,ja,ar,en-XA] [--locale-param query:lng|path-prefix|cookie:NAME|header|none]
               [--viewport 1280x800,390x844] [--auth-state storage.json] [--out locin-check]
-              [--fail-on error|warning] [--source-locale en] [--ignore <css,...>]
+              [--fail-on error|warning] [--source-locale en] [--omit-source-prefix] [--ignore <css,...>]
               [--ignore-text Brand,Words] [--wait-for <css>] [--wait <ms>] [--timeout <s>] [--no-highlights] [--no-scroll]
               [--gif] [--gif-width 800]
                         Screenshots every page × locale × viewport and flags clipped/overflowing

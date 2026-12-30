@@ -1,9 +1,11 @@
 import * as path from 'node:path';
 import { fileExists, listWorkspaceFiles, readTextFile } from '../fs/workspace';
+import { vueLocaleCode } from './vueI18n';
 
 export type I18nextDetectionResult = {
   hasI18nextDependency: boolean;
   hasReactI18nextDependency: boolean;
+  hasVueI18nDependency: boolean;
   foundInitFiles: string[];
   foundLocaleFiles: string[];
 };
@@ -22,6 +24,7 @@ export async function detectI18next(repoRoot: string): Promise<I18nextDetectionR
 
   let hasI18nextDependency = false;
   let hasReactI18nextDependency = false;
+  let hasVueI18nDependency = false;
 
   if (packageJsonExists) {
     const packageJsonRaw = await readTextFile(packageJsonPath);
@@ -38,6 +41,7 @@ export async function detectI18next(repoRoot: string): Promise<I18nextDetectionR
 
       hasI18nextDependency = typeof mergedDependencies.i18next === 'string';
       hasReactI18nextDependency = typeof mergedDependencies['react-i18next'] === 'string';
+      hasVueI18nDependency = typeof mergedDependencies['vue-i18n'] === 'string';
     }
   }
 
@@ -52,15 +56,17 @@ export async function detectI18next(repoRoot: string): Promise<I18nextDetectionR
     '**/*.locale.{json,yaml,yml}',
   ];
 
-  const [foundInitFiles, foundLocaleFiles] = await Promise.all([
+  const vueOnly = hasVueI18nDependency && !hasI18nextDependency && !hasReactI18nextDependency;
+  const [foundInitFiles, localeFiles] = await Promise.all([
     listWorkspaceFiles(repoRoot, { patterns: initPatterns }),
-    listWorkspaceFiles(repoRoot, { patterns: localePatterns }),
+    listWorkspaceFiles(repoRoot, { patterns: vueOnly ? ['**/{locales,messages,i18n}/**/*.json'] : localePatterns }),
   ]);
 
   return {
     hasI18nextDependency,
     hasReactI18nextDependency,
+    hasVueI18nDependency,
     foundInitFiles,
-    foundLocaleFiles,
+    foundLocaleFiles: vueOnly ? localeFiles.filter((file) => vueLocaleCode(file) !== undefined) : localeFiles,
   };
 }

@@ -2,7 +2,7 @@
 
 export type LocaleParam =
   | { kind: 'query'; name: string }
-  | { kind: 'path-prefix' }
+  | { kind: 'path-prefix'; omitPrefixFor?: string }
   | { kind: 'cookie'; name: string }
   | { kind: 'header' }
   | { kind: 'none' };
@@ -30,16 +30,18 @@ export function parseViewports(value: unknown): Viewport[] {
   });
 }
 
-export function parseLocaleParam(value: unknown): LocaleParam {
+export function parseLocaleParam(value: unknown, omitPrefixFor?: string): LocaleParam {
   const raw = typeof value === 'string' ? value.trim() : '';
-  if (!raw) return { kind: 'query', name: 'lng' };
-  const [kind, name] = raw.split(':', 2).map((s) => s.trim());
+  const [kind, name] = (raw || 'query:lng').split(':', 2).map((s) => s.trim());
+  if (omitPrefixFor !== undefined && kind !== 'path-prefix' && kind !== 'path') {
+    throw new OptionError('--omit-source-prefix requires --locale-param path-prefix');
+  }
   switch (kind) {
     case 'query':
       return { kind: 'query', name: name || 'lng' };
     case 'path-prefix':
     case 'path':
-      return { kind: 'path-prefix' };
+      return omitPrefixFor === undefined ? { kind: 'path-prefix' } : { kind: 'path-prefix', omitPrefixFor };
     case 'cookie':
       if (!name) throw new OptionError('--locale-param cookie needs a cookie name, e.g. cookie:NEXT_LOCALE');
       return { kind: 'cookie', name };
@@ -92,7 +94,7 @@ export function buildPageUrl(base: URL, page: string, locale: string, param: Loc
     url.search = query ? `?${query}` : base.search;
   }
   if (param.kind === 'query') url.searchParams.set(param.name, locale);
-  if (param.kind === 'path-prefix') {
+  if (param.kind === 'path-prefix' && locale !== param.omitPrefixFor) {
     const basePath = base.pathname.replace(/\/+$/, '');
     const rest = url.pathname.slice(basePath.length) || '/';
     url.pathname = `${basePath}/${locale}${rest === '/' ? '' : rest}`;

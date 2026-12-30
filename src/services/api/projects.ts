@@ -6,6 +6,8 @@ import { DEFAULT_LOCALE_OUTPUT } from '../../config/paths';
 import { readCliConfig } from '../fs/config';
 import { writeTextFile, fileExists } from '../fs/workspace';
 import { logHuman } from '../../cli/output';
+import { detectI18next } from '../detect/i18next';
+import { resolveVueLocaleSource, usesVueI18n, vueLocalePath } from '../detect/vueI18n';
 
 type Project = {
   id: number;
@@ -104,8 +106,13 @@ export async function exportProjectAndSync(
   repoRoot: string,
   client: AxiosInstance,
   projectId: number,
-  options?: { languages?: string[]; fileNames?: string[]; format?: string },
+  options?: { languages?: string[]; fileNames?: string[]; format?: string; sourceLanguage?: string },
 ): Promise<{ writtenFiles: string[] }> {
+  const config = await readCliConfig(repoRoot);
+  const detection = await detectI18next(repoRoot);
+  const vueSource = usesVueI18n(detection)
+    ? resolveVueLocaleSource(detection.foundLocaleFiles, options?.sourceLanguage ?? config.sourceLanguage, config.localeOutputPath)
+    : undefined;
   const body: { format: string; languages?: string[]; fileNames?: string[] } = {
     format: options?.format ?? 'json',
   };
@@ -116,12 +123,19 @@ export async function exportProjectAndSync(
     body.fileNames = options.fileNames;
   }
 
+  if (vueSource) {
+    const sourceName = path.basename(vueSource);
+    if (body.fileNames?.some((name) => name !== sourceName)) {
+      throw new Error(`vue-i18n export supports only the selected source locale file: ${sourceName}`);
+    }
+    body.fileNames = [sourceName];
+  }
+
   const res = await client.post<ArrayBuffer>(`/api/v1/projects/${projectId}/export`, body, {
     responseType: 'arraybuffer',
   });
 
   const written: string[] = [];
-  const config = await readCliConfig(repoRoot);
   const defaultOut = config.localeOutputPath ?? DEFAULT_LOCALE_OUTPUT;
   let zip: AdmZip;
   try {
@@ -131,6 +145,22 @@ export async function exportProjectAndSync(
   }
 
   const entries = zip.getEntries();
+  if (vueSource) {
+    // Export API returns language/source-filename entries. Map only that resource
+    // to the sibling <language>.json before writing anything.
+    const outputs = entries.filter((entry) => !entry.isDirectory).map((entry) => {
+      const parts = entry.entryName.split('/');
+      if (parts.length !== 2 || parts[1] !== path.basename(vueSource)) {
+        throw new Error(`Unexpected vue-i18n export entry: ${entry.entryName}`);
+      }
+      return { entry, outPath: vueLocalePath(vueSource, parts[0]!) };
+    });
+    for (const { entry, outPath } of outputs) {
+      await writeTextFile(path.resolve(repoRoot, outPath), entry.getData().toString('utf8'));
+      written.push(outPath);
+    }
+    return { writtenFiles: written };
+  }
   for (const entry of entries) {
     if (entry.isDirectory) continue;
     const entryName = entry.entryName;

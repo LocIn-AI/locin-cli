@@ -57,6 +57,37 @@ describe('decodePng', () => {
     expect(px(band, 4, 0)).toEqual(px(img, 4, 20));
   });
 
+  // Tiny fixtures generated independently by ImageMagick Q16 from raw RGB(A) samples.
+  // Each 16-bit sample has a low byte distinct from its expected high byte.
+  const fixturePng = (name: string) => fs.readFileSync(path.join(__dirname, 'fixtures/png', name));
+  const fixturePixels = (width: number, height: number, alpha: boolean) => {
+    const pixels = new Uint8Array(width * height * 4);
+    for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+      pixels.set([(x * 23 + y * 7) % 256, (x * 3 + y * 29) % 256,
+        (x * 17 + y * 11) % 256, alpha ? (40 + x * 13 + y * 15) % 256 : 255], (y * width + x) * 4);
+    }
+    return pixels;
+  };
+
+  it('decodes 16-bit samples to RGBA using the high byte', () => {
+    const decoded = decodePng(fixturePng('rgba16.png'));
+    expect(decoded).toEqual({ width: 4, height: 6, data: fixturePixels(4, 6, true) });
+  });
+
+  it('de-interlaces a small Adam7 RGB image with empty passes', () => {
+    const decoded = decodePng(fixturePng('rgb-adam7.png'));
+    expect(decoded).toEqual({ width: 3, height: 2, data: fixturePixels(3, 2, false) });
+  });
+
+  it('combines 16-bit Adam7 decoding with cropped row bands', () => {
+    const buf = fixturePng('rgba16-adam7.png');
+    const expected = fixturePixels(9, 10, true);
+    expect(decodePng(buf)).toEqual({ width: 9, height: 10, data: expected });
+    expect(decodePng(buf, 3, 4)).toEqual({ width: 9, height: 4, data: expected.slice(3 * 9 * 4, 7 * 9 * 4) });
+    expect(decodePng(buf, 8, 20)).toEqual({ width: 9, height: 2, data: expected.slice(8 * 9 * 4) });
+    expect(decodePng(buf, 10)).toEqual({ width: 9, height: 0, data: new Uint8Array(0) });
+  });
+
   it('rejects what is not a PNG', () => {
     expect(() => decodePng(Buffer.from('GIF89a not a png at all...'))).toThrow(/not a PNG/);
   });

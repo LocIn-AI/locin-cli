@@ -5,6 +5,11 @@ on:
     branches: [main]
   workflow_dispatch:
 
+# npm trusts this workflow file by name (Trusted Publisher), so no npm token is needed.
+permissions:
+  contents: read
+  id-token: write
+
 jobs:
   publish:
     runs-on: ubuntu-latest
@@ -12,7 +17,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
           registry-url: https://registry.npmjs.org
       - name: Skip if this version is already on npm
         id: check
@@ -29,5 +34,3 @@ jobs:
         run: npm ci
       - if: steps.check.outputs.publish == 'true'
         run: npm publish --access public
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

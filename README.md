@@ -14,13 +14,13 @@ To see the same problem in a report, use an empty folder and Node.js 20 or later
 
 ```sh
 npx playwright@1.66.0 install chromium --only-shell
-npx -p playwright@1.66.0 -p locinai@1.6.2 locinai check --url https://locin.dev/check-demo/ --locales fr,de --viewport 390x440
+npx -p playwright@1.66.0 -p locinai@1.6.3 locinai check --url https://locin.dev/check-demo/ --locales fr,de --viewport 390x440
 ```
 
 **Exit 1 is expected.** Open `locin-check/report.md` and `locin-check/shots/highlights/`. Look for `#sign-out` in French and `#retry` in German. Now try the flexible version. It should pass.
 
 ```sh
-npx -p playwright@1.66.0 -p locinai@1.6.2 locinai check --url "https://locin.dev/check-demo/?width=auto" --locales fr,de --viewport 390x440 --out fixed-check
+npx -p playwright@1.66.0 -p locinai@1.6.3 locinai check --url "https://locin.dev/check-demo/?width=auto" --locales fr,de --viewport 390x440 --out fixed-check
 ```
 
 [How we tested 94 labels](https://locin.dev/blog/french-german-button-width) · [Run it on your app](#check) · [Check pull requests](examples/github-action-check.yml)
@@ -66,7 +66,7 @@ npx skills@1.12.2 add "LocIn-AI/locin-cli#6206bcf73e243cbbc9750ba85029d8cfe1467b
 **Sync from npm.** Starting with `locinai@1.6.2`, the package includes all six skills. The package has no automatic skill installer. Run the second command only if you want to sync project skills. It can also pick up skills from other dependencies. Review your dependencies first, especially in non-interactive shells.
 
 ```sh
-npm install --save-dev locinai@1.6.2
+npm install --save-dev locinai@1.6.3
 npx skills@1.12.2 sync --agent cursor claude-code
 ```
 

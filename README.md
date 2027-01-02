@@ -94,6 +94,10 @@ In a new session, try the same prompt with `/locin:locin-clipping`. Run `claude 
 
 Both plugins provide instructions only. They add no hooks or MCP servers. Some checks run the CLI or download Chromium when invoked. Review the commands before running them.
 
+## Check translation files in pull requests
+
+[Broken translations](https://github.com/LocIn-AI/broken-translations) is a GitHub Action that finds wrong placeholders, unclosed tags and missing keys in your JSON files. It needs no setup and doesn't open your app. Try it inside your repo with `npx github:LocIn-AI/broken-translations`.
+
 ## Help improve the checker
 
 - **Have a test case?** [Five domains triggered 15 false alarms](https://locin.dev/blog/translate-poland). Share a made-up string that could be a domain or a translation key in [#19](https://github.com/LocIn-AI/locin-cli/issues/19).

@@ -3,7 +3,7 @@ import { cancel, confirm, isCancel } from '@clack/prompts';
 import pc from 'picocolors';
 import type { ParsedArgs } from '../cli/types';
 import { detectI18next } from '../services/detect/i18next';
-import { resolveJsonLocaleSource, jsonLocaleFramework, jsonSourceLanguage } from '../services/detect/jsonLocales';
+import { resolveJsonLocaleSource, jsonLocaleFramework, jsonSourceLanguage, checkReactIntlTargets } from '../services/detect/jsonLocales';
 import { readCliConfig } from '../services/fs/config';
 import { scanRawStringsWithEslint } from '../services/detect/rawStrings';
 import { offerDeepScan, type OfferDeepScanOutcome } from '../services/detect/offerDeepScan';
@@ -14,7 +14,7 @@ import { ensureI18nextSupport, updateI18nConfig } from '../services/i18next/setu
 import { toErrorMessage } from '../utils/errors';
 import { uploadCommand } from './upload';
 import { translateCommand } from './translate';
-import { exportCommand } from './export';
+import { exportCommand, requestedExportLanguages } from './export';
 import { validateCommand } from './validate';
 import { isJsonMode, logHuman, logError, CommandFailure } from '../cli/output';
 import { EXIT_ERROR, EXIT_VALIDATION } from '../cli/exitCodes';
@@ -99,7 +99,10 @@ export async function flowCommand(args: ParsedArgs = {}, repoRoot = process.cwd(
     const config = await readCliConfig(repoRoot);
     const sourceLanguage = jsonSourceLanguage(args, config.sourceLanguage);
     try {
-      jsonSource = resolveJsonLocaleSource(detection.foundLocaleFiles, sourceLanguage, config.localeOutputPath, framework);
+      jsonSource = await resolveJsonLocaleSource(repoRoot, detection.foundLocaleFiles, sourceLanguage, config.localeOutputPath, framework);
+      if (framework === 'react-intl' && (fullPipeline || hasFlag(args, 'export'))) {
+        await checkReactIntlTargets(repoRoot, jsonSource, requestedExportLanguages(args) ?? []);
+      }
       logHuman(pc.green(`${framework}: using existing source locale ${jsonSource}; skipping i18next scan, setup and extraction.`));
       steps.push({ ok: true, label: 'detect locales' });
     } catch (error) {

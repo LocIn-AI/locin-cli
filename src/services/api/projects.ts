@@ -7,7 +7,7 @@ import { readCliConfig } from '../fs/config';
 import { writeTextFile, fileExists } from '../fs/workspace';
 import { logHuman } from '../../cli/output';
 import { detectI18next } from '../detect/i18next';
-import { resolveJsonLocaleSource, jsonLocaleFramework, jsonLocalePath } from '../detect/jsonLocales';
+import { resolveJsonLocaleSource, jsonLocaleFramework, jsonLocalePath, checkReactIntlTargets, parseReactIntlMessages, readReactIntlMessages } from '../detect/jsonLocales';
 
 type Project = {
   id: number;
@@ -112,7 +112,7 @@ export async function exportProjectAndSync(
   const detection = await detectI18next(repoRoot);
   const framework = jsonLocaleFramework(detection);
   const jsonSource = framework
-    ? resolveJsonLocaleSource(detection.foundLocaleFiles, options?.sourceLanguage ?? config.sourceLanguage, config.localeOutputPath, framework)
+    ? await resolveJsonLocaleSource(repoRoot, detection.foundLocaleFiles, options?.sourceLanguage ?? config.sourceLanguage, config.localeOutputPath, framework)
     : undefined;
   const body: { format: string; languages?: string[]; fileNames?: string[] } = {
     format: options?.format ?? 'json',
@@ -130,6 +130,7 @@ export async function exportProjectAndSync(
       throw new Error(`${framework} export supports only the selected source locale file: ${sourceName}`);
     }
     body.fileNames = [sourceName];
+    if (framework === 'react-intl') await checkReactIntlTargets(repoRoot, jsonSource, body.languages ?? []);
   }
 
   const res = await client.post<ArrayBuffer>(`/api/v1/projects/${projectId}/export`, body, {
@@ -156,6 +157,22 @@ export async function exportProjectAndSync(
       }
       return { entry, outPath: jsonLocalePath(jsonSource, parts[0]!) };
     });
+    if (framework === 'react-intl') {
+      // Validate the entire result and existing destinations before any overwrite.
+      const checked = outputs.map(({ entry, outPath }) => {
+        const data = entry.getData().toString('utf8');
+        parseReactIntlMessages(data, outPath);
+        return { data, outPath };
+      });
+      for (const { outPath } of checked) {
+        if (await fileExists(path.resolve(repoRoot, outPath))) await readReactIntlMessages(repoRoot, outPath);
+      }
+      for (const { data, outPath } of checked) {
+        await writeTextFile(path.resolve(repoRoot, outPath), data);
+        written.push(outPath);
+      }
+      return { writtenFiles: written };
+    }
     for (const { entry, outPath } of outputs) {
       await writeTextFile(path.resolve(repoRoot, outPath), entry.getData().toString('utf8'));
       written.push(outPath);

@@ -10,6 +10,8 @@ import { isJsonMode, logHuman, logError, CommandFailure } from '../cli/output';
 import { EXIT_AUTH_FAILURE, EXIT_VALIDATION } from '../cli/exitCodes';
 import { TARGET_LANGUAGES } from '../config/languages';
 import { updateI18nConfig } from '../services/i18next/setup';
+import { detectI18next } from '../services/detect/i18next';
+import { checkReactIntlTargets, jsonLocaleFramework, resolveJsonLocaleSource } from '../services/detect/jsonLocales';
 
 function getStringArg(args: ParsedArgs, ...names: string[]): string | undefined {
   for (const name of names) {
@@ -41,11 +43,28 @@ function getNumberArg(args: ParsedArgs, ...names: string[]): number | undefined 
   return undefined;
 }
 
+export function requestedExportLanguages(args: ParsedArgs): string[] | undefined {
+  const explicit = getListArg(args, 'languages', 'lang', 'l', 'locale');
+  if (explicit) return explicit;
+  const env = (process.env.LOCIN_LANGUAGES ?? '').trim();
+  return env ? env.split(',').map((s) => s.trim()).filter(Boolean) : undefined;
+}
+
 export async function exportCommand(args: ParsedArgs = {}, repoRoot = process.cwd()) {
   try {
     const baseUrl = getStringArg(args, 'api-base-url');
     const token = getStringArg(args, 'token');
     const isTTY = process.stdin.isTTY && !isJsonMode();
+
+    const detection = await detectI18next(repoRoot);
+    if (jsonLocaleFramework(detection) === 'react-intl') {
+      // Reject unsupported local sources before authenticating or fetching the project.
+      const cfg = await readCliConfig(repoRoot);
+      const source = await resolveJsonLocaleSource(repoRoot, detection.foundLocaleFiles,
+        getStringArg(args, 'source', 'source-language') ?? cfg.sourceLanguage, cfg.localeOutputPath, 'react-intl');
+      const languages = requestedExportLanguages(args) ?? [];
+      await checkReactIntlTargets(repoRoot, source, languages);
+    }
 
     const result = await withAuthenticatedApiClient(
       {
@@ -96,11 +115,7 @@ export async function exportCommand(args: ParsedArgs = {}, repoRoot = process.cw
           }
         }
 
-        let languages = getListArg(args, 'languages', 'lang', 'l', 'locale');
-        if (!languages) {
-          const envLangs = (process.env.LOCIN_LANGUAGES ?? '').trim();
-          if (envLangs) languages = envLangs.split(',').map((s) => s.trim()).filter(Boolean);
-        }
+        let languages = requestedExportLanguages(args);
 
         if (!languages && isTTY) {
           const pickedLanguages = await multiselect({

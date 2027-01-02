@@ -2,7 +2,7 @@ import * as path from 'node:path';
 import pc from 'picocolors';
 import type { ParsedArgs } from '../cli/types';
 import { detectI18next } from '../services/detect/i18next';
-import { jsonLocaleFramework } from '../services/detect/jsonLocales';
+import { jsonLocaleFramework, readReactIntlMessages } from '../services/detect/jsonLocales';
 import { scanRawStringsWithEslint } from '../services/detect/rawStrings';
 import { type DeepScanResult } from '../services/detect/candidates';
 import { offerDeepScan, type OfferDeepScanOutcome } from '../services/detect/offerDeepScan';
@@ -10,7 +10,8 @@ import { ensureI18nextSupport } from '../services/i18next/setup';
 import { confirm, isCancel } from '@clack/prompts';
 import { extractCommand } from './extract';
 import { toErrorMessage } from '../utils/errors';
-import { isJsonMode, logHuman, logError } from '../cli/output';
+import { isJsonMode, logHuman, logError, CommandFailure } from '../cli/output';
+import { EXIT_VALIDATION } from '../cli/exitCodes';
 import { debugLog } from '../cli/debug';
 
 function hasFlag(args: ParsedArgs, ...names: string[]) {
@@ -34,13 +35,21 @@ export async function analyzeCommand(args: ParsedArgs = {}, repoRoot = process.c
     logHuman(`- react-i18next dependency: ${i18next.hasReactI18nextDependency ? 'yes' : 'no'}`);
     logHuman(`- vue-i18n dependency: ${i18next.hasVueI18nDependency ? 'yes' : 'no'}`);
     logHuman(`- next-intl dependency: ${i18next.hasNextIntlDependency ? 'yes' : 'no'}`);
+    logHuman(`- react-intl dependency: ${i18next.hasReactIntlDependency ? 'yes' : 'no'}`);
     logHuman(`- i18n init files: ${i18next.foundInitFiles.length}`);
     logHuman(`- locale files: ${i18next.foundLocaleFiles.length}`);
 
     const framework = jsonLocaleFramework(i18next);
     if (framework) {
+      if (framework === 'react-intl') {
+        try {
+          for (const file of i18next.foundLocaleFiles) await readReactIntlMessages(root, file);
+        } catch (error) {
+          return new CommandFailure(EXIT_VALIDATION, toErrorMessage(error));
+        }
+      }
       for (const file of i18next.foundLocaleFiles) logHuman(`  - ${file}`);
-      logHuman(`${framework}: existing JSON locales detected; i18next setup, raw string scanning and autofix are not supported for ${framework === 'vue-i18n' ? 'Vue' : 'next-intl'}.`);
+      logHuman(`${framework}: existing JSON locales detected; i18next setup, raw string scanning and autofix are not supported for ${framework === 'vue-i18n' ? 'Vue' : framework}.`);
       if (i18next.foundLocaleFiles.length === 0) {
         logHuman(pc.yellow(`No supported ${framework} JSON locale files found.`));
       }

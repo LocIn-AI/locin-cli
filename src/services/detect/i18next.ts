@@ -7,6 +7,7 @@ export type I18nextDetectionResult = {
   hasReactI18nextDependency: boolean;
   hasVueI18nDependency: boolean;
   hasNextIntlDependency: boolean;
+  hasReactIntlDependency: boolean;
   foundInitFiles: string[];
   foundLocaleFiles: string[];
 };
@@ -27,6 +28,7 @@ export async function detectI18next(repoRoot: string): Promise<I18nextDetectionR
   let hasReactI18nextDependency = false;
   let hasVueI18nDependency = false;
   let hasNextIntlDependency = false;
+  let hasReactIntlDependency = false;
 
   if (packageJsonExists) {
     const packageJsonRaw = await readTextFile(packageJsonPath);
@@ -45,6 +47,7 @@ export async function detectI18next(repoRoot: string): Promise<I18nextDetectionR
       hasReactI18nextDependency = typeof mergedDependencies['react-i18next'] === 'string';
       hasVueI18nDependency = typeof mergedDependencies['vue-i18n'] === 'string';
       hasNextIntlDependency = typeof mergedDependencies['next-intl'] === 'string';
+      hasReactIntlDependency = typeof mergedDependencies['react-intl'] === 'string';
     }
   }
 
@@ -59,7 +62,7 @@ export async function detectI18next(repoRoot: string): Promise<I18nextDetectionR
     '**/*.locale.{json,yaml,yml}',
   ];
 
-  const dependencies = { hasI18nextDependency, hasReactI18nextDependency, hasVueI18nDependency, hasNextIntlDependency };
+  const dependencies = { hasI18nextDependency, hasReactI18nextDependency, hasVueI18nDependency, hasNextIntlDependency, hasReactIntlDependency };
   const framework = jsonLocaleFramework(dependencies);
   const [foundInitFiles, localeFiles] = await Promise.all([
     listWorkspaceFiles(repoRoot, { patterns: initPatterns }),

@@ -187,20 +187,20 @@ Creates or updates `.locin-cli.json` in the repo root.
 
 ### `analyze`
 
-Detects i18next and scans for untranslated strings. For vue-i18n and next-intl, reports detected JSON locale files without modifying the application.
+Detects i18next and scans for untranslated strings. For vue-i18n, next-intl and react-intl, reports detected JSON locale files without modifying the application.
 
 - `--fix` — autofix safe findings.
 - `--deep`, `--deep-scan` — run a server-classified Pass 2 (requires Pro plan + `projectId` + auth).
 - `--accept-cloud-classifier` — grant and persist cloud-classifier consent.
 
 
-#### Existing vue-i18n and next-intl JSON projects
+#### Existing vue-i18n, next-intl and react-intl JSON projects
 
-A project declaring `vue-i18n` or `next-intl` in its dependencies or devDependencies (without i18next or react-i18next) can use existing JSON message files named by language, such as `locales/en.json`, `messages/en.json` or `src/i18n/en.json`. Flat keys and nested JSON objects are sent unchanged. Use `locin analyze` to list the detected files; `locin flow` skips i18next scanning, setup and extraction and operates on the existing locales.
+A project declaring `vue-i18n`, `next-intl` or `react-intl` in its dependencies or devDependencies (without i18next or react-i18next) can use existing JSON message files named by language, such as `locales/en.json`, `messages/en.json` or `src/i18n/en.json`. For Vue and next-intl, flat keys and nested JSON objects are sent unchanged. For React Intl, only flat message ID-to-string JSON maps are supported. Use `locin analyze` to list the detected files; `locin flow` skips i18next scanning, setup and extraction and operates on the existing locales.
 
-The default source language is `en`; pass `--source <lang>` to upload, export, validate or flow to select a different source, or set `sourceLanguage` in `.locin-cli.json`. Only upload persists a source override in the configuration. If several source files match, select one by setting `localeOutputPath` to its path in that config. Upload sends only that source JSON. Export maps the source resource returned by the API to sibling files like `de.json` and `fr.json`, and validation reads the same layout. For mixed projects containing i18next or react-i18next, the existing i18next behavior takes precedence. If both vue-i18n and next-intl are declared, the original Vue adapter takes precedence.
+The default source language is `en`; pass `--source <lang>` to upload, export, validate or flow to select a different source, or set `sourceLanguage` in `.locin-cli.json`. Only upload persists a source override in the configuration. If several source files match, select one by setting `localeOutputPath` to its path in that config. Upload sends only that source JSON. Export maps the source resource returned by the API to sibling files like `de.json` and `fr.json`, and validation reads the same layout. For mixed projects containing i18next or react-i18next, the existing i18next behavior takes precedence. Among the JSON adapters, vue-i18n takes precedence over next-intl, then react-intl.
 
-These adapters support one JSON file per language in the selected locale directory, including the common next-intl `messages/en.json` layout. They do not generate framework configuration, extract or rewrite application strings, validate all Vue or ICU message syntax, or support YAML, inline SFC messages or react-intl.
+These adapters support one JSON file per language in the selected locale directory, including the common `messages/en.json` layout. For React Intl (FormatJS), use static JSON maps of message IDs to strings (not extractor-generated message descriptor objects or compiled message ASTs). Malformed or unsupported React Intl files are rejected; export checks returned message maps and existing destination files before overwriting them. The adapters do not generate framework configuration, extract or rewrite application strings, validate all Vue or ICU message syntax, or support YAML or inline SFC messages.
 
 ### `extract`
 

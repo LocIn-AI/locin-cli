@@ -650,7 +650,7 @@ describe('vue-i18n JSON locales', () => {
     expect(requests).toHaveLength(0);
   });
 
-  it.each(['vue-i18n', 'next-intl'])('keeps existing i18next directory-based locale upload and export behavior with %s', async (adapter) => {
+  it.each(['vue-i18n', 'next-intl', 'react-intl'])('keeps existing i18next directory-based locale upload and export behavior with %s', async (adapter) => {
     const dir = fixture({
       'package.json': { name: 'mixed', dependencies: { i18next: '^23.0.0', 'react-i18next': '^15.0.0', [adapter]: '*' } },
       'locales/en/translation.json': { title: 'Hello' },
@@ -801,6 +801,179 @@ describe('next-intl JSON locales', () => {
     expect(singleJson(result.stdout)).toMatchObject({ ok: false, data: { sourceLanguage: 'de', passed: false, languages: [{ code: 'en', coverage: 50 }] } });
     expect(requests).toHaveLength(0);
   });
+});
+
+describe('react-intl JSON locales', () => {
+  function reactIntlFixture() {
+    return fixture({
+      'package.json': { name: 'formatjs-fixture', dependencies: { react: '^19.0.0', 'react-intl': '^7.0.0' } },
+      'messages/en.json': { 'welcome.title': 'Welcome', 'button.save': 'Save changes' },
+      'messages/de.json': { 'welcome.title': 'Willkommen', 'button.save': 'Änderungen speichern' },
+      'messages/settings.json': { theme: 'dark' },
+    });
+  }
+
+  it('detects react-intl without changing the app or adding i18next', async () => {
+    const dir = reactIntlFixture();
+    fs.writeFileSync(path.join(dir, 'App.tsx'), 'export const App = () => <button>Save changes</button>;');
+    const read = (file: string) => fs.readFileSync(path.join(dir, file), 'utf8');
+    const before = ['package.json', 'App.tsx', 'messages/en.json'].map(read);
+    const flags = ['--ci', '--api-base-url', baseUrl];
+    const analyze = await run(['analyze', '--fix', '--yes', ...flags], dir);
+    expect(analyze.code).toBe(0);
+    expect(analyze.stderr).toContain('react-intl dependency: yes');
+    expect(analyze.stderr).toContain('locale files: 2');
+    expect(analyze.stderr).not.toContain('settings.json');
+    const flow = await run(['flow', '--yes', ...flags], dir);
+    expect(flow.code).toBe(0);
+    expect(flow.stderr).toContain('react-intl: using existing source locale messages/en.json');
+    const extract = await run(['extract', ...flags], dir);
+    expect(extract.code).toBe(3);
+    expect(singleJson(extract.stdout)).toMatchObject({ ok: false, error: expect.stringContaining('Extraction is not supported for react-intl') });
+    expect(['package.json', 'App.tsx', 'messages/en.json'].map(read)).toEqual(before);
+    expect(fs.existsSync(path.join(dir, 'locales'))).toBe(false);
+    expect(requests).toHaveLength(0);
+  }, 60_000);
+
+  it('uploads and exports flat message IDs through a mocked full flow', async () => {
+    const dir = reactIntlFixture();
+    const source = fs.readFileSync(path.join(dir, 'messages/en.json'), 'utf8');
+    const translated = { 'welcome.title': 'Guten Tag', 'button.save': 'Speichern' };
+    const zip = new AdmZip();
+    zip.addFile('de/en.json', Buffer.from(JSON.stringify(translated)));
+    routes.set('POST /api/v1/projects/42/strings/upload', () => ({ body: {} }));
+    routes.set('GET /api/v1/projects/42', () => ({ body: { id: 42, files: ['en.json'] } }));
+    routes.set('POST /api/v1/projects/42/translate/batch', () => ({ status: 201, body: { jobId: 'intl-job' } }));
+    routes.set('GET /api/v1/jobs/intl-job', () => ({ body: { id: 'intl-job', status: 'completed' } }));
+    routes.set('POST /api/v1/projects/42/export', () => ({ body: zip.toBuffer() }));
+    const flags = ['--project-id', '42', '--ci', '--api-base-url', baseUrl];
+    expect((await run(['validate', ...flags], dir)).code).toBe(0);
+    const r = await run(['flow', '--full', ...flags, '--languages', 'de'], dir);
+    expect(r.code).toBe(0);
+    expect(singleJson(r.stdout)).toMatchObject({ ok: true, data: { success: true } });
+    const uploads = requests.filter((entry) => entry.url.endsWith('/strings/upload'));
+    expect(uploads).toHaveLength(1);
+    expect(uploads[0]!.body).toContain('filename="en.json"');
+    expect(uploads[0]!.body).toContain('welcome.title');
+    expect(uploads[0]!.body).not.toContain('Willkommen');
+    expect(requests.find((entry) => entry.url.endsWith('/translate/batch'))?.body).toMatchObject({ fileNames: ['en.json'], languages: ['de'] });
+    expect(requests.find((entry) => entry.url.endsWith('/export'))?.body).toMatchObject({ fileNames: ['en.json'], languages: ['de'] });
+    expect(JSON.parse(fs.readFileSync(path.join(dir, 'messages/de.json'), 'utf8'))).toEqual(translated);
+    expect(fs.readFileSync(path.join(dir, 'messages/en.json'), 'utf8')).toBe(source);
+    expect(fs.existsSync(path.join(dir, 'locales'))).toBe(false);
+  }, 60_000);
+
+  it('detects devDependencies and checks a non-English source in existing locales', async () => {
+    const dir = fixture({
+      'package.json': { name: 'formatjs-dev', devDependencies: { 'react-intl': '^7.0.0' } },
+      'locales/de.json': { 'title': 'Titel', 'button': 'Knopf' },
+      'locales/en.json': { 'title': 'Title' },
+    });
+    const flags = ['--ci', '--api-base-url', baseUrl];
+    const analyzed = await run(['analyze', ...flags], dir);
+    expect(analyzed.stderr).toContain('react-intl dependency: yes');
+    const result = await run(['validate', '--source', 'de', '--languages', 'en', ...flags], dir);
+    expect(result.code).toBe(3);
+    expect(singleJson(result.stdout)).toMatchObject({ ok: false, data: { sourceLanguage: 'de', passed: false, languages: [{ code: 'en', coverage: 50 }] } });
+    expect(requests).toHaveLength(0);
+  });
+
+  it.each(['vue-i18n', 'next-intl'])('preserves %s precedence when react-intl is also declared', async (framework) => {
+    const dir = fixture({
+      'package.json': { name: 'mixed', dependencies: { [framework]: '*', 'react-intl': '^7.0.0' } },
+      'messages/en.json': { title: 'Title' },
+      'messages/de.json': { title: 'Titel' },
+    });
+    const r = await run(['flow', '--ci', '--api-base-url', baseUrl], dir);
+    expect(r.code).toBe(0);
+    expect(r.stderr).toContain(`${framework}: using existing source locale messages/en.json`);
+    expect(requests).toHaveLength(0);
+  });
+
+  it('refuses to guess among multiple source locale files', async () => {
+    const dir = reactIntlFixture();
+    fs.mkdirSync(path.join(dir, 'locales'));
+    fs.writeFileSync(path.join(dir, 'locales/en.json'), '{"title":"Other messages"}');
+    const flags = ['--project-id', '42', '--ci', '--api-base-url', baseUrl];
+    const r = await run(['upload', ...flags], dir);
+    expect(r.code).not.toBe(0);
+    expect(r.stderr).toContain('Multiple react-intl JSON locales');
+    expect(requests).toHaveLength(0);
+    fs.writeFileSync(path.join(dir, '.locin-cli.json'), JSON.stringify({ localeOutputPath: 'messages/en.json' }));
+    routes.set('POST /api/v1/projects/42/strings/upload', () => ({ body: {} }));
+    expect((await run(['upload', ...flags], dir)).code).toBe(0);
+    expect(requests).toHaveLength(1);
+    expect(requests[0]!.body).toContain('Welcome');
+    expect(requests[0]!.body).not.toContain('Other messages');
+  }, 60_000);
+
+  it.each([
+    ['descriptor', '{"welcome":{"defaultMessage":"Hello","description":"Greeting"}}'],
+    ['compiled AST', '{"welcome":[{"type":0,"value":"Hello"}]}'],
+    ['malformed', '{"welcome":'],
+  ])('rejects %s source files before requests or mutation', async (_name, contents) => {
+    const dir = reactIntlFixture();
+    const target = path.join(dir, 'messages/de.json');
+    fs.writeFileSync(target, contents);
+    const config = path.join(dir, '.locin-cli.json');
+    fs.writeFileSync(config, JSON.stringify({ sourceLanguage: 'en', localeOutputPath: 'messages/de.json' }));
+    const before = fs.readFileSync(config, 'utf8');
+    const source = fs.readFileSync(path.join(dir, 'messages/en.json'), 'utf8');
+    const flags = ['--source', 'de', '--languages', 'en', '--project-id', '42', '--ci', '--api-base-url', baseUrl];
+    // Route would make a mistaken request observable even if later validation fails.
+    routes.set('POST /api/v1/projects/42/strings/upload', () => ({ body: {} }));
+    routes.set('GET /api/v1/projects/42', () => ({ body: { id: 42, files: ['de.json'] } }));
+    for (const command of [['analyze', '--fix'], ['upload'], ['flow', '--full'], ['export'], ['validate']]) {
+      const r = await run([...command, ...flags], dir);
+      expect(r.code, command.join(' ')).not.toBe(0);
+      expect(JSON.stringify(r), command.join(' ')).toContain('react-intl');
+      expect(JSON.stringify(r), command.join(' ')).toContain('messages/de.json');
+      expect(requests, command.join(' ')).toHaveLength(0);
+      expect(fs.readFileSync(config, 'utf8')).toBe(before);
+      expect(fs.readFileSync(target, 'utf8')).toBe(contents);
+      expect(fs.readFileSync(path.join(dir, 'messages/en.json'), 'utf8')).toBe(source);
+    }
+  }, 60_000);
+
+  it('refuses to overwrite or validate an existing unsupported target', async () => {
+    const dir = reactIntlFixture();
+    const target = path.join(dir, 'messages/de.json');
+    const contents = '{"welcome.title":[{"type":0,"value":"Hallo"}]}';
+    fs.writeFileSync(target, contents);
+    routes.set('GET /api/v1/projects/42', () => ({ body: { id: 42, files: ['en.json'] } }));
+    const zip = new AdmZip();
+    zip.addFile('de/en.json', Buffer.from('{"welcome.title":"Hallo","button.save":"Speichern"}'));
+    routes.set('POST /api/v1/projects/42/export', () => ({ body: zip.toBuffer() }));
+    const flags = ['--project-id', '42', '--languages', 'de', '--ci', '--api-base-url', baseUrl];
+    const r = await run(['export', ...flags], dir);
+    expect(r.code).not.toBe(0);
+    expect(requests).toHaveLength(0);
+    expect(fs.readFileSync(target, 'utf8')).toBe(contents);
+    const flow = await run(['flow', '--full', ...flags], dir);
+    expect(flow.code).not.toBe(0);
+    expect(requests).toHaveLength(0);
+    expect(fs.readFileSync(target, 'utf8')).toBe(contents);
+    const validation = await run(['validate', ...flags], dir);
+    expect(validation.code).toBe(3);
+    expect(singleJson(validation.stdout)).toMatchObject({ ok: false, data: { issues: [{ type: 'invalid_file', language: 'de' }] } });
+  }, 60_000);
+
+  it('checks all returned message maps before writing any target file', async () => {
+    const dir = reactIntlFixture();
+    const target = path.join(dir, 'messages/de.json');
+    const before = fs.readFileSync(target, 'utf8');
+    routes.set('GET /api/v1/projects/42', () => ({ body: { id: 42, files: ['en.json'] } }));
+    const zip = new AdmZip();
+    zip.addFile('de/en.json', Buffer.from('{"welcome.title":"Hallo","button.save":"Speichern"}'));
+    zip.addFile('fr/en.json', Buffer.from('{"welcome.title":{"defaultMessage":"Salut"}}'));
+    routes.set('POST /api/v1/projects/42/export', () => ({ body: zip.toBuffer() }));
+    const r = await run(['export', '--project-id', '42', '--languages', 'de,fr', '--ci', '--api-base-url', baseUrl], dir);
+    expect(r.code).not.toBe(0);
+    expect(requests).toHaveLength(2);
+    expect(fs.readFileSync(target, 'utf8')).toBe(before);
+    expect(fs.existsSync(path.join(dir, 'messages/fr.json'))).toBe(false);
+  }, 60_000);
+
 });
 
 describe('agent', () => {

@@ -5,7 +5,7 @@ import type { ParsedArgs } from '../cli/types';
 import { extractPlaceholders } from '../services/l10n/placeholders';
 import { readCliConfig } from '../services/fs/config';
 import { detectI18next } from '../services/detect/i18next';
-import { resolveJsonLocaleSource, jsonLocaleFramework, jsonLocaleCode, jsonLocalePath, jsonSourceLanguage } from '../services/detect/jsonLocales';
+import { resolveJsonLocaleSource, jsonLocaleFramework, jsonLocaleCode, jsonLocalePath, jsonSourceLanguage, isReactIntlMessageMap } from '../services/detect/jsonLocales';
 import { resolveSourceFile } from '../services/i18next/sourceFiles';
 import { isJsonMode, logHuman, logError, CommandFailure } from '../cli/output';
 import { EXIT_VALIDATION } from '../cli/exitCodes';
@@ -225,7 +225,7 @@ export async function validateCommand(args: ParsedArgs = {}, repoRoot = process.
   let localeOutputPath = cliConfig?.localeOutputPath;
   if (framework) {
     try {
-      localeOutputPath = resolveJsonLocaleSource(detection.foundLocaleFiles, sourceLang, localeOutputPath, framework);
+      localeOutputPath = await resolveJsonLocaleSource(root, detection.foundLocaleFiles, sourceLang, localeOutputPath, framework);
     } catch (error) {
       return new CommandFailure(EXIT_VALIDATION, error instanceof Error ? error.message : String(error));
     }
@@ -336,13 +336,15 @@ export async function validateCommand(args: ParsedArgs = {}, repoRoot = process.
     }
 
     const targetJson = readJsonFile(targetFilePath);
-    if (!targetJson) {
+    if (!targetJson || (framework === 'react-intl' && !isReactIntlMessageMap(targetJson))) {
       allIssues.push({
         type: 'invalid_file',
         severity: 'error',
         language: lang,
         key: '',
-        message: `Translation file for ${lang} is not valid JSON: ${path.relative(root, targetFilePath)}`,
+        message: framework === 'react-intl'
+          ? `Translation file for ${lang} is not a flat react-intl JSON message map: ${path.relative(root, targetFilePath)}`
+          : `Translation file for ${lang} is not valid JSON: ${path.relative(root, targetFilePath)}`,
       });
       languageResults.push({ code: lang, keyCount: 0, coverage: 0, errors: 1, warnings: 0 });
       if (!json) logHuman(`  ${pc.red('✗')} ${pc.bold(lang)} — failed to parse translation file`);

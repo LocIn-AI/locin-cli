@@ -69,7 +69,7 @@ export async function uploadCommand(args: ParsedArgs = {}, repoRoot = process.cw
     if (framework) {
       // A locale-named JSON file represents one language, not an i18next namespace.
       // Upload the source file only; importing targets as source would corrupt the translation set.
-      localeFiles = [resolveJsonLocaleSource(detection.foundLocaleFiles, sourceLanguage, cfg.localeOutputPath, framework)];
+      localeFiles = [await resolveJsonLocaleSource(root, detection.foundLocaleFiles, sourceLanguage, cfg.localeOutputPath, framework)];
       skippedFiles = detection.foundLocaleFiles.filter((file) => !localeFiles.includes(file));
     } else {
       const configured = await configuredSourceFile(root, cfg.localeOutputPath, sourceLanguage);
